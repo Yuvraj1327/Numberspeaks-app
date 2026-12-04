@@ -31,4 +31,16 @@ class BonusApiService {
     final json = await _client.get('/reports/$reportId/results/$userId');
     return BonusResult.fromJson(json);
   }
+
+  /// PATCH /api/v1/reports/{report_id}/lr-ledger/{user_id} — records the coins actually
+  /// transferred and/or a manual Previous LR Bonus. Only the keys in [changes] are sent;
+  /// a null value clears that field.
+  Future<LrLedgerEntry> updateLrLedger(
+    String reportId,
+    String userId,
+    Map<String, dynamic> changes,
+  ) async {
+    final json = await _client.patch('/reports/$reportId/lr-ledger/$userId', body: changes);
+    return LrLedgerEntry.fromJson(json);
+  }
 }

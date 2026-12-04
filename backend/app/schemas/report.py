@@ -11,8 +11,19 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class SheetReferralRow(BaseModel):
+    """One referral line (R.N / P/L / R.B) of a bonus-sheet block, as printed."""
+
+    rn: str = Field(..., description="The referred client's id (R.N)")
+    referred_pl: Optional[float] = Field(
+        None, description="P/L printed for the R.N. None when unreadable (e.g. the sheet shows '#####')."
+    )
+    rb: Optional[float] = Field(None, description="R.B printed beside it")
+
+
 class ExtractedRecord(BaseModel):
-    """One row from the 'Party Profit Loss' table, as extracted from the PDF."""
+    """One row from the 'Party Profit Loss' table, as extracted from the PDF
+    (or one client block of the bonus-sheet format)."""
 
     no: Optional[int] = Field(None, description="Row number from the 'No' column")
     user_name: str = Field(..., description="From the 'User Name' column")
@@ -28,6 +39,16 @@ class ExtractedRecord(BaseModel):
 
     # Which PDF page this row came from — useful for tracing extraction issues.
     source_page: Optional[int] = None
+
+    # --- Bonus-sheet format only (all None/empty for the classic table) ---------
+    client_id: Optional[str] = Field(None, description="CLIENT column: the stable user identifier")
+    source_own_lb: Optional[float] = Field(None, description="L.B exactly as printed")
+    source_total_rb: Optional[float] = Field(None, description="Total R.B exactly as printed")
+    source_total_bonus: Optional[float] = Field(None, description="T.B exactly as printed")
+    referral_rows: List[SheetReferralRow] = Field(default_factory=list)
+    import_flags: List[str] = Field(
+        default_factory=list, description="Inconsistencies found inside the sheet itself; the printed values are kept."
+    )
 
 
 class UploadReportResponse(BaseModel):

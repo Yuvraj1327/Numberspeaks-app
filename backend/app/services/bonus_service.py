@@ -20,6 +20,12 @@ For one report it:
   5. saves the full breakdown on the row, fills in each referral entry's
      amount/adjustment, and appends one calculation_history line per user.
 
+  6. (bonus sheets) works out the whole-coin figures — own L.B, referral-wise R.B, total R.B and
+     T.B = own L.B + total R.B — beside the 2-decimal ones above, compares them with the values
+     printed on the imported sheet (flagging, never overwriting, a difference), and records the
+     LR Bonus ledger row (previous LR bonus, T.B, surplus). All of it is additive: the Win/Loss
+     carry-forward figures above are computed exactly as before.
+
 Recalculating the same report gives the same numbers (it only reads EARLIER
 reports for previous balances) and adds a new history run each time.
 """
@@ -37,13 +43,18 @@ from app.schemas.bonus import BonusCalculationError, BonusResult
 from app.schemas.report import ExtractedRecord
 from app.schemas.validation import InvalidRecord
 from app.services.bonus_calculator import (
+    NO_COINS,
     ZERO,
+    coins,
+    exact_adjustment,
+    lr_surplus,
     money,
     personal_adjustment,
     referral_adjustment,
     settle_balance,
     to_decimal,
 )
+from app.services.lr_service import derive_previous_lr, fetch_ledger_rows, save_ledger_rows
 from app.services.referral_service import fetch_entry_rows
 from app.services.reports_service import (
     INSERT_CHUNK,
@@ -55,7 +66,7 @@ from app.services.reports_service import (
     update_calculation_status,
 )
 from app.services.settings_service import get_bonus_settings
-from app.services.users_service import previous_state
+from app.services.users_service import previous_state_detail, week_label
 from app.services.validation import validate_record
 
 logger = logging.getLogger("numberspeaks")
@@ -113,12 +124,18 @@ def run_bonus_calculation(
     current_total_by_user: Dict[str, Decimal] = {
         row["user_id"]: to_decimal(record.profit_loss) for row, record in valid
     }
-    previous = previous_state(
+    previous, previous_sources, earlier_reports = previous_state_detail(
         db,
         owner_id,
         before_report=report,
         needed_user_ids=set(current_total_by_user),
     )
+    previous_report = earlier_reports[0] if earlier_reports else None
+    previous_ledger = (
+        {r["user_id"]: r for r in fetch_ledger_rows(db, owner_id, previous_report["id"])} if previous_report else {}
+    )
+    existing_ledger = {r["user_id"]: r for r in fetch_ledger_rows(db, owner_id, report_id)}
+    reports_by_id = {r["id"]: r for r in earlier_reports}
     # This week's actual win/loss: current cumulative total minus the previous one.
     profit_loss_by_user: Dict[str, Decimal] = {
         uid: money(total - previous.get(uid, (ZERO, ZERO))[1]) for uid, total in current_total_by_user.items()
@@ -128,7 +145,8 @@ def run_bonus_calculation(
     }
 
     referral_by_referrer: Dict[str, Decimal] = {}
-    entry_updates: List[Tuple[str, Decimal, Decimal]] = []
+    exact_rb_by_referrer: Dict[str, Decimal] = {}
+    entry_updates: List[Tuple[str, Decimal, Decimal, Decimal]] = []
     for entry in fetch_entry_rows(db, owner_id, report_id):
         referrer_id = entry["referrer_user_id"]
         referred_id = entry["referred_user_id"]
@@ -148,7 +166,10 @@ def run_bonus_calculation(
         referred_pl = to_decimal(manual) if manual is not None else profit_loss_by_user[referred_id]
         adjustment = referral_adjustment(referred_pl, entry["rate"])
         referral_by_referrer[referrer_id] = money(referral_by_referrer.get(referrer_id, ZERO) + adjustment)
-        entry_updates.append((entry["id"], referred_pl, adjustment))
+        # Whole-coin R.B for this referral; the TOTAL is rounded from the exact amounts (as the sheets do).
+        exact = exact_adjustment(referred_pl, entry["rate"])
+        exact_rb_by_referrer[referrer_id] = exact_rb_by_referrer.get(referrer_id, NO_COINS) + exact
+        entry_updates.append((entry["id"], referred_pl, adjustment, coins(exact)))
 
     # --- 3. settle + save each user ----------------------------------------------
     run_id = str(uuid4())
@@ -159,7 +180,7 @@ def run_bonus_calculation(
     # Compute every row's figures first (pure, no I/O), then save them with a
     # few parallel requests: one sequential round trip per user is what made a
     # large report exceed the app's request timeout.
-    planned: List[Tuple[dict, ExtractedRecord, dict, object]] = []
+    planned: List[Tuple[dict, ExtractedRecord, dict, object, dict]] = []
     for row, record in valid:
         user_id = row["user_id"]
 
@@ -171,6 +192,48 @@ def run_bonus_calculation(
             personal,
             referral_by_referrer.get(user_id, ZERO),
         )
+
+        # --- bonus-sheet figures (whole coins) --------------------------------------------
+        own_lb = coins(exact_adjustment(weekly_change, personal_rate))
+        total_rb = coins(exact_rb_by_referrer.get(user_id, NO_COINS))
+        total_bonus = own_lb + total_rb
+        flags: List[str] = []
+        for label, key, computed in (
+            ("L.B", "source_own_lb", own_lb),
+            ("R.B", "source_total_rb", total_rb),
+            ("T.B", "source_total_bonus", total_bonus),
+        ):
+            printed = row.get(key)
+            if printed is not None and to_decimal(printed) != computed:
+                flags.append(
+                    f"{label} on the sheet is {_coins_text(printed)} but the calculated {label} is "
+                    f"{_coins_text(computed)}. The sheet value is kept as imported."
+                )
+        source_report_id = previous_sources.get(user_id)
+        if previous_report is not None and source_report_id and source_report_id != previous_report["id"]:
+            older = reports_by_id.get(source_report_id) or {}
+            flags.append(
+                "No calculated row in the previous report for this client, so the previous P/L and balance "
+                f"come from an older report ({week_label(older) or older.get('file_name') or 'earlier week'})."
+            )
+
+        existing = existing_ledger.get(user_id)
+        if existing is not None and existing.get("previous_lr_source") == "manual":
+            previous_lr, previous_lr_source = to_decimal(existing["previous_lr_bonus"]), "manual"
+        else:
+            previous_lr, previous_lr_source = derive_previous_lr(previous_report, previous_ledger, user_id)
+        if previous_lr_source == "missing":
+            flags.append(
+                "No LR Bonus entry for this client in the previous report, so Previous LR Bonus is 0. "
+                "Enter it manually if it should be something else."
+            )
+        lr = {
+            "user_id": user_id,
+            "previous_lr_bonus": float(previous_lr),
+            "previous_lr_source": previous_lr_source,
+            "total_bonus": float(total_bonus),
+            "lr_surplus": float(lr_surplus(previous_lr, total_bonus)),
+        }
 
         update = {
             # bonus_amount is what the rest of the system already reads: it
@@ -187,13 +250,17 @@ def run_bonus_calculation(
             "previous_balance": float(settlement.previous_balance),
             "final_balance": float(settlement.final_balance),
             "carry_forward_balance": float(settlement.carry_forward_balance),
+            "own_lb": float(own_lb),
+            "total_rb": float(total_rb),
+            "total_bonus": float(total_bonus),
+            "calc_flags": flags,
             "calculation_status": "calculated",
             "calculated_at": now,
         }
-        planned.append((row, record, update, settlement))
+        planned.append((row, record, update, settlement, lr))
 
-    def save_row(item: Tuple[dict, ExtractedRecord, dict, object]) -> Optional[Exception]:
-        row, _record, update, _settlement = item
+    def save_row(item: Tuple[dict, ExtractedRecord, dict, object, dict]) -> Optional[Exception]:
+        row, _record, update, _settlement, _lr = item
         try:
             db.table("bonus_results").update(update).eq("owner_id", owner_id).eq("id", row["id"]).execute()
             return None
@@ -203,7 +270,8 @@ def run_bonus_calculation(
     with ThreadPoolExecutor(max_workers=SAVE_WORKERS) as pool:
         save_errors = list(pool.map(save_row, planned))
 
-    for (row, record, update, settlement), save_error in zip(planned, save_errors):
+    ledger_items: List[dict] = []
+    for (row, record, update, settlement, lr), save_error in zip(planned, save_errors):
         user_id = row["user_id"]
         bonus_result_id = row["id"]
         user_name = (row.get("users") or {}).get("name")
@@ -220,6 +288,7 @@ def run_bonus_calculation(
             continue
 
         calculated += 1
+        ledger_items.append(lr)
         row.update(update)
         results.append(to_bonus_result(row))
         history_rows.append(
@@ -239,15 +308,23 @@ def run_bonus_calculation(
                 "final_balance": float(settlement.final_balance),
                 "payable_bonus": float(settlement.payable_bonus),
                 "carry_forward_balance": float(settlement.carry_forward_balance),
+                "own_lb": update["own_lb"],
+                "total_rb": update["total_rb"],
+                "total_bonus": update["total_bonus"],
                 "calculated_at": now,
             }
         )
 
     # --- 4. referral entries + history (best effort, reported if they fail) ----------
-    for entry_id, amount, adjustment in entry_updates:
+    for entry_id, amount, adjustment, rb_coins in entry_updates:
         try:
             db.table("referral_entries").update(
-                {"amount": float(amount), "adjustment": float(adjustment), "calculated_at": now}
+                {
+                    "amount": float(amount),
+                    "adjustment": float(adjustment),
+                    "rb_coins": float(rb_coins),
+                    "calculated_at": now,
+                }
             ).eq("owner_id", owner_id).eq("id", entry_id).execute()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not save referral entry %s: %s", entry_id, safe_error(exc))
@@ -272,4 +349,13 @@ def run_bonus_calculation(
                 )
             )
 
+    # --- 5. LR Bonus ledger (separate from the carry-forward above) ---------------------
+    for message in save_ledger_rows(db, owner_id, report_id, ledger_items, existing_ledger, now):
+        errors.append(BonusCalculationError(bonus_result_id=None, user_name=None, issues=[message]))
+
     return calculated, results, errors
+
+
+def _coins_text(value) -> str:
+    """A whole-coin amount for a message: 12322, not 12322.0."""
+    return format(to_decimal(value).normalize(), "f")

@@ -14,6 +14,7 @@ import '../models/report_summary.dart';
 import '../repositories/report_repository.dart';
 import '../routing/app_router.dart';
 import '../routing/app_routes.dart';
+import '../widgets/bonus_sheet_panel.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/grid_table.dart';
@@ -346,6 +347,13 @@ class _ResultsBodyState extends State<_ResultsBody> {
     GridColumn('Referral bonus / adjustment', 130, numeric: true),
     GridColumn('Previous balance', 120, numeric: true),
     GridColumn('Final payable', 140, numeric: true),
+    GridColumn('Client ID', 100),
+    GridColumn('Own L.B', 100, numeric: true),
+    GridColumn('Total R.B', 110, numeric: true),
+    GridColumn('Total bonus (T.B)', 130, numeric: true),
+    GridColumn('Previous LR bonus', 130, numeric: true),
+    GridColumn('LR bonus surplus', 130, numeric: true),
+    GridColumn('Coins transferred', 150, numeric: true),
     GridColumn('WhatsApp number', 190),
     GridColumn('WhatsApp send', 190),
     GridColumn('Edit', 90),
@@ -416,6 +424,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
       if (!_filter.matches(r)) return false;
       if (q.isEmpty) return true;
       if (r.userName.toLowerCase().contains(q)) return true;
+      if ((r.clientId ?? '').toLowerCase().contains(q)) return true;
       return digits.isNotEmpty && (r.whatsappNumber ?? '').contains(digits);
     }).toList();
 
@@ -442,6 +451,81 @@ class _ResultsBodyState extends State<_ResultsBody> {
     final index =
         _results.indexWhere((r) => r.bonusResultId == updated.bonusResultId);
     if (index != -1) _results[index] = updated;
+  }
+
+  /// Records the coins actually transferred (and/or a manual Previous LR Bonus). Saved by the
+  /// backend first; the row is only updated once that succeeded.
+  Future<void> _editLr(BonusResult result) async {
+    final repo = context.read<ReportRepository>();
+    final saved = await showLrTransferDialog(
+      context,
+      result: result,
+      onSave: (changes) => repo.updateLrLedger(result.reportId, result.userId, changes),
+    );
+    if (saved == null || !mounted) return;
+    setState(() {
+      _replace(result.copyWith(
+        previousLrBonus: saved.previousLrBonus,
+        previousLrSource: saved.previousLrSource,
+        lrSurplus: saved.lrSurplus,
+        actualTransferred: saved.actualTransferred,
+        clearActualTransferred: saved.actualTransferred == null,
+      ));
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('LR Bonus saved.')),
+    );
+  }
+
+  /// The bonus-sheet / LR cells for the table, in column order (after "Final payable").
+  List<Widget> _lrCells(BonusResult r) {
+    Widget coin(double? v, {bool sign = false, bool strong = false}) => v == null
+        ? const Text('—', style: TextStyle(color: Colors.black38))
+        : Text(
+            '${sign && v > 0 ? '+' : ''}${Formatters.points(v)}',
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFeatures: const [FontFeature.tabularFigures()],
+              fontWeight: strong ? FontWeight.w900 : FontWeight.w700,
+              color: sign ? Figure.signColor(v) : (strong ? AppTheme.primary : null),
+            ),
+          );
+
+    return [
+      Text(r.clientId ?? '—', overflow: TextOverflow.ellipsis),
+      coin(r.ownLb, sign: true),
+      coin(r.totalRb, sign: true),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        coin(r.totalBonus, strong: true),
+        if (r.allFlags.isNotEmpty)
+          Tooltip(
+            message: r.allFlags.join('\n'),
+            child: const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(Icons.flag_outlined, size: 16, color: AppTheme.warning),
+            ),
+          ),
+      ]),
+      coin(r.previousLrBonus),
+      coin(r.lrSurplus),
+      r.hasLrLedger
+          ? Row(mainAxisSize: MainAxisSize.min, children: [
+              r.actualTransferred == null
+                  ? const Text('Not recorded', style: TextStyle(color: Colors.black38, fontSize: 12))
+                  : coin(r.actualTransferred),
+              IconButton(
+                tooltip: 'Record coins transferred',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: const Icon(Icons.edit_outlined, size: 18, color: AppTheme.blue),
+                onPressed: () => _editLr(r),
+              ),
+            ])
+          : const Text('—', style: TextStyle(color: Colors.black38)),
+    ];
   }
 
   Future<void> _editNumber(BonusResult result) async {
@@ -970,8 +1054,13 @@ class _ResultsBodyState extends State<_ResultsBody> {
                           itemCount: visible.length,
                           rowHeight: Responsive.rowHeight(context, 80),
                           onRowTap: (index) => _openDetail(visible[index]),
-                          cellsBuilder: (context, index) =>
-                              _cells(visible[index]),
+                          cellsBuilder: (context, index) {
+                            // The bonus-sheet / LR columns sit between "Final payable" (9) and
+                            // "WhatsApp number" (10) so the table reads left to right.
+                            final r = visible[index];
+                            final base = _cells(r);
+                            return [...base.sublist(0, 10), ..._lrCells(r), ...base.sublist(10)];
+                          },
                         ),
                       );
                     },
@@ -1098,6 +1187,10 @@ class _ResultsBodyState extends State<_ResultsBody> {
                 const SizedBox(width: AppSpacing.xs),
                 tile('Referral bonus', r.referralAdjustment, cells[7]),
               ]),
+              if (r.hasSheetBonus) ...[
+                const SizedBox(height: AppSpacing.sm),
+                BonusSheetPanel(result: r, onEditLr: r.hasLrLedger ? () => _editLr(r) : null),
+              ],
               const Divider(height: AppSpacing.lg),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
@@ -1155,6 +1248,12 @@ class _ResultsBodyState extends State<_ResultsBody> {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
+        if (r.clientId != null && r.clientId!.isNotEmpty)
+          Text(
+            'Client ID ${r.clientId}',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+          ),
         if (r.level != null && r.level!.trim().isNotEmpty)
           Text(
             'Level ${r.level}',

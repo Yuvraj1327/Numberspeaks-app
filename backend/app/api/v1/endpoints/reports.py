@@ -16,6 +16,7 @@ unreadable PDF) fails fast with a clear 4xx and never creates a database
 row.
 """
 
+import hashlib
 import logging
 from datetime import date
 from typing import List, Optional
@@ -32,12 +33,14 @@ from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
 from app.services.referral_service import restore_referrals, snapshot_referrals
 from app.services.pdf_extractor import PdfExtractionError, extract_records_from_pdf
+from app.services.sheet_import_service import import_sheet_referrals
 from app.services.reports_service import (
     bonus_result_row_to_raw,
     create_report,
     default_row_reference,
     delete_report,
     find_period_conflicts,
+    find_report_by_hash,
     first_later_completed_report,
     get_bonus_results_for_report,
     list_reports,
@@ -211,6 +214,22 @@ def _extract_and_store(
 ) -> UploadReportResponse:
     old_report = _check_period(db, owner_id, period_start, period_end, replace)
 
+    # The very same file must not be processed twice (e.g. the same export uploaded under another
+    # week). The one exception is deliberately replacing that week with its own file.
+    file_hash = hashlib.sha256(file_bytes).hexdigest()
+    duplicate = find_report_by_hash(db, owner_id, file_hash)
+    if duplicate is not None and (old_report is None or duplicate["id"] != old_report["id"]):
+        when = (
+            f"{duplicate['period_start']} to {duplicate['period_end']}"
+            if duplicate.get("period_start")
+            else f"'{duplicate.get('file_name') or 'an earlier upload'}'"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This exact file was already imported ({when}). Each report can only be processed once.",
+            headers={"X-Error-Code": "file_exists"},
+        )
+
     # --- 2. Extract table data from every page (no DB involved yet) ---------
     try:
         extraction = extract_records_from_pdf(file_bytes)
@@ -227,7 +246,9 @@ def _extract_and_store(
     try:
         # When replacing, the new report is created WITHOUT its period first so
         # the old week stays intact until the new one is fully saved.
-        report = create_report(db, owner_id, filename, None if old_report else period_start, None if old_report else period_end)
+        report = create_report(
+            db, owner_id, filename, None if old_report else period_start, None if old_report else period_end, file_hash
+        )
         report_id = report["id"]
     except Exception as exc:  # noqa: BLE001
         logger.exception("Failed to create report record")
@@ -252,6 +273,7 @@ def _extract_and_store(
 
     # --- 4. Save the extracted rows ---------------------------------------------
     saved_count, save_warnings = save_extracted_records(db, owner_id, report_id, extraction.records)
+    save_warnings = [*save_warnings, *import_sheet_referrals(db, owner_id, report_id, extraction.records)]
 
     # "processing" = extracted and stored, awaiting the admin's review.
     update_report_status(db, owner_id, report_id, "processing")

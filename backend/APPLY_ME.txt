@@ -17,3 +17,19 @@ Files you may delete by hand (zips cannot delete; they are now comment-only stub
   app/services/whatsapp_templates.py
 Env: SUPABASE_URL, SUPABASE_KEY (service role, server only); NO1API_BASE_URL, NO1API_API_KEY, NO1API_API_VERSION,
 NO1API_PHONE_NUMBER_ID (server only; from the No1API dashboard: Channel -> API Details). The token is read from WHATSAPP_API_KEY if set, else NO1API_API_KEY (delete the one you don't use).
+
+BONUS-SHEET IMPORT + LR BONUS LEDGER (new)
+------------------------------------------
+BEFORE deploying this backend, run supabase/lr_bonus_schema.sql in the Supabase SQL editor
+(after weekly_difference_schema.sql). It is additive and safe to re-run; no existing row changes.
+The new code reads/writes those columns, so uploads and calculations fail until it has been run.
+
+  * New PDF format: pages with CLIENT / P/L / L.B / R.N / R.B / T.B blocks are read from the page TEXT
+    (not scanned images). Classic "Party Profit Loss" tables are read exactly as before.
+  * Own L.B / referral R.B / total R.B / T.B are whole coins, calculated beside (never instead of)
+    the existing 2-decimal Win/Loss figures. Sheet-printed values are kept (source_*) and differences
+    are flagged on the result, never overwritten.
+  * LR ledger: previous LR bonus (= the client's T.B from the immediately previous calculated report,
+    or a value the admin enters), T.B, surplus = MAX(previous - T.B, 0), and the coins actually
+    transferred - entered only by the admin (PATCH /reports/{id}/lr-ledger/{user_id}).
+  * The same file content cannot be imported twice (reports.file_hash).

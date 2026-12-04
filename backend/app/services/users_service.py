@@ -93,6 +93,19 @@ def update_user(db: Client, owner_id: str, user_id: str, changes: dict) -> dict:
         updates["whatsapp_number"] = normalize_whatsapp_number(changes["whatsapp_number"])
     if "level" in changes:
         updates["level"] = (changes["level"] or "").strip() or None
+    if "client_id" in changes:
+        client_id = (changes["client_id"] or "").strip() or None
+        if client_id != user.get("client_id"):
+            if client_id:
+                clash = (
+                    db.table("users").select("id").eq("owner_id", owner_id).eq("client_id", client_id).limit(1).execute()
+                )
+                if clash.data and clash.data[0]["id"] != user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Client ID {client_id} already belongs to another user.",
+                    )
+            updates["client_id"] = client_id
     if "name" in changes:
         name = (changes["name"] or "").strip()
         if not name:
@@ -108,15 +121,20 @@ def update_user(db: Client, owner_id: str, user_id: str, changes: dict) -> dict:
     return user
 
 
-def previous_state(
+def previous_state_detail(
     db: Client,
     owner_id: str,
     before_report: Optional[dict] = None,
     needed_user_ids: Optional[Set[str]] = None,
-) -> Dict[str, Tuple[Decimal, Decimal]]:
+) -> Tuple[Dict[str, Tuple[Decimal, Decimal]], Dict[str, str], List[dict]]:
     """
     Each user's (carried-forward balance, cumulative report total) from their
-    MOST RECENT earlier calculated period.
+    MOST RECENT earlier calculated period, plus WHERE each came from.
+
+    Returns (state, source_report_id_by_user, earlier_reports) where `earlier_reports` are the
+    completed reports before `before_report`, newest first (so [0] is the immediately previous
+    one). Callers use the sources to flag a value that came from an older report instead of
+    the immediately previous one.
 
     "Earlier" = reports (of this admin) that are completed and were uploaded
     chronologically before `before_report` (by period; all completed reports if None). A user
@@ -132,6 +150,7 @@ def previous_state(
     reports.sort(key=report_sort_key, reverse=True)
 
     state: Dict[str, Tuple[Decimal, Decimal]] = {}
+    sources: Dict[str, str] = {}
     for report in reports:
         if needed_user_ids is not None and needed_user_ids.issubset(state):
             break
@@ -157,7 +176,19 @@ def previous_state(
                 to_decimal(carry) if carry is not None else ZERO,
                 to_decimal(total) if total is not None else ZERO,
             )
-    return state
+            sources[uid] = report["id"]
+    return state, sources, reports
+
+
+def previous_state(
+    db: Client,
+    owner_id: str,
+    before_report: Optional[dict] = None,
+    needed_user_ids: Optional[Set[str]] = None,
+) -> Dict[str, Tuple[Decimal, Decimal]]:
+    """Each user's (carried-forward balance, cumulative report total) from their
+    MOST RECENT earlier calculated period (see previous_state_detail)."""
+    return previous_state_detail(db, owner_id, before_report, needed_user_ids)[0]
 
 
 def previous_balances(
@@ -180,6 +211,7 @@ def to_profile(user: dict, carry: Optional[Decimal] = None) -> UserProfile:
     return UserProfile(
         user_id=user["id"],
         name=user.get("name", ""),
+        client_id=user.get("client_id"),
         level=user.get("level"),
         whatsapp_number=user.get("whatsapp_number"),
         carry_forward_balance=None if carry is None else float(carry),
@@ -221,6 +253,9 @@ def get_history(db: Client, owner_id: str, user_id: str) -> List[HistoryEntry]:
             final_balance=float(r["final_balance"]),
             payable_bonus=float(r["payable_bonus"]),
             carry_forward_balance=float(r["carry_forward_balance"]),
+            own_lb=_opt(r.get("own_lb")),
+            total_rb=_opt(r.get("total_rb")),
+            total_bonus=_opt(r.get("total_bonus")),
         )
         for r in rows
     ]
@@ -252,7 +287,8 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
         lambda a, b: db.table("bonus_results")
         .select(
             "id, report_id, profit_loss, previous_report_total, weekly_change, bonus_basis, personal_adjustment, referral_adjustment, previous_balance, "
-            "final_balance, payable_bonus, carry_forward_balance, calculated_at, whatsapp_send_status"
+            "final_balance, payable_bonus, carry_forward_balance, calculated_at, whatsapp_send_status, "
+            "own_lb, total_rb, total_bonus, import_flags, calc_flags"
         )
         .eq("owner_id", owner_id)
         .eq("user_id", user_id)
@@ -263,12 +299,26 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
     )
     rows = [r for r in rows if r["report_id"] in reports]
     rows.sort(key=lambda r: report_sort_key(reports[r["report_id"]]), reverse=True)
+    ledger = {
+        row["report_id"]: row
+        for row in fetch_all(
+            lambda a, b: db.table("lr_bonus_ledger")
+            .select("*")
+            .eq("owner_id", owner_id)
+            .eq("user_id", user_id)
+            .order("id")
+            .range(a, b)
+            .execute()
+        )
+    }
     weeks: List[WeekEntry] = []
     for i, r in enumerate(rows):
         rep = reports[r["report_id"]]
 
         def num(key: str) -> float:
             return float(r.get(key) or 0)
+
+        lr = ledger.get(r["report_id"]) or {}
 
         weeks.append(
             WeekEntry(
@@ -292,6 +342,14 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
                 payable_bonus=num("payable_bonus"),
                 carry_forward_balance=num("carry_forward_balance"),
                 send_status=r.get("whatsapp_send_status") or "pending",
+                own_lb=_opt(r.get("own_lb")),
+                total_rb=_opt(r.get("total_rb")),
+                total_bonus=_opt(r.get("total_bonus")),
+                previous_lr_bonus=_opt(lr.get("previous_lr_bonus")),
+                previous_lr_source=lr.get("previous_lr_source"),
+                lr_surplus=_opt(lr.get("lr_surplus")),
+                actual_transferred=_opt(lr.get("actual_transferred")),
+                flags=[*(r.get("import_flags") or []), *(r.get("calc_flags") or [])],
             )
         )
     return weeks

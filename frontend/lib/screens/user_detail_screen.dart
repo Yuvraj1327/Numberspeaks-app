@@ -10,6 +10,7 @@ import '../repositories/report_repository.dart';
 import '../routing/app_router.dart';
 import '../routing/app_routes.dart';
 import 'report_review_screen.dart' show EditRowSheet;
+import '../widgets/bonus_sheet_panel.dart';
 import '../widgets/figures.dart';
 import '../widgets/whatsapp_message_dialog.dart';
 import '../widgets/user_whatsapp_button.dart';
@@ -271,6 +272,10 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
                     const SizedBox(height: AppSpacing.md),
                     _BreakdownCard(result: _result!),
                     const SizedBox(height: AppSpacing.md),
+                    if (_result!.hasSheetBonus) ...[
+                      _BonusSheetCard(result: _result!),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
                   ],
                   _WhatsAppCard(
                     number: _number,
@@ -351,6 +356,34 @@ class _PayableCard extends StatelessWidget {
                     ?.copyWith(color: AppTheme.danger, fontWeight: FontWeight.w600),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Own L.B / referral-wise R.B / T.B and the LR Bonus ledger of this week (read-only here;
+/// the coins transferred are recorded on the Results screen).
+class _BonusSheetCard extends StatelessWidget {
+  final BonusResult result;
+
+  const _BonusSheetCard({required this.result});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              result.clientId == null ? 'Bonus (L.B / R.B / T.B)' : 'Bonus — Client ID ${result.clientId}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            BonusSheetPanel(result: result, expandReferrals: true),
           ],
         ),
       ),
@@ -789,8 +822,26 @@ class _WeeksCard extends StatelessWidget {
                 color: w.payableBonus > 0 ? AppTheme.success : null),
             _MiniStat('Carry fwd', Formatters.signed(w.carryForwardBalance),
                 color: w.carryForwardBalance < 0 ? AppTheme.danger : null),
+            if (w.totalBonus != null) ...[
+              _MiniStat('Own L.B', Formatters.points(w.ownLb ?? 0)),
+              _MiniStat('Total R.B', Formatters.points(w.totalRb ?? 0)),
+              _MiniStat('T.B', Formatters.points(w.totalBonus!), color: AppTheme.primary),
+            ],
+            if (w.hasLr) ...[
+              _MiniStat('Previous LR', Formatters.points(w.previousLrBonus ?? 0)),
+              _MiniStat('LR surplus', Formatters.points(w.lrSurplus ?? 0),
+                  color: (w.lrSurplus ?? 0) > 0 ? AppTheme.warning : null),
+              _MiniStat('Transferred',
+                  w.actualTransferred == null ? 'Not recorded' : Formatters.points(w.actualTransferred!),
+                  color: w.actualTransferred == null ? null : AppTheme.blue),
+            ],
           ],
         ),
+        if (w.flags.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          for (final f in w.flags)
+            Text('• $f', style: const TextStyle(fontSize: 11.5, color: AppTheme.warning)),
+        ],
       ],
     );
   }

@@ -7,6 +7,9 @@ import 'bonus_result.dart' show toDouble, toDoubleOrNull;
 class UserProfile {
   final String userId;
   final String name;
+
+  /// The Client ID from the bonus-sheet format (null for classic-format users).
+  final String? clientId;
   final String? level;
   final String? whatsappNumber;
 
@@ -22,6 +25,7 @@ class UserProfile {
     required this.whatsappNumber,
     required this.carryForwardBalance,
     required this.createdAt,
+    this.clientId,
   });
 
   bool get hasWhatsAppNumber => whatsappNumber != null && whatsappNumber!.trim().isNotEmpty;
@@ -30,6 +34,7 @@ class UserProfile {
     return UserProfile(
       userId: json['user_id'] as String? ?? '',
       name: json['name'] as String? ?? '',
+      clientId: json['client_id'] as String?,
       level: json['level'] as String?,
       whatsappNumber: json['whatsapp_number'] as String?,
       carryForwardBalance: toDoubleOrNull(json['carry_forward_balance']),
@@ -138,6 +143,16 @@ class WeekEntry {
   final double carryForwardBalance;
   final String sendStatus;
 
+  // Bonus sheet + LR ledger (null for weeks calculated before this existed)
+  final double? ownLb;
+  final double? totalRb;
+  final double? totalBonus;
+  final double? previousLrBonus;
+  final String? previousLrSource;
+  final double? lrSurplus;
+  final double? actualTransferred;
+  final List<String> flags;
+
   const WeekEntry({
     required this.reportId,
     required this.bonusResultId,
@@ -154,7 +169,17 @@ class WeekEntry {
     required this.payableBonus,
     required this.carryForwardBalance,
     required this.sendStatus,
+    this.ownLb,
+    this.totalRb,
+    this.totalBonus,
+    this.previousLrBonus,
+    this.previousLrSource,
+    this.lrSurplus,
+    this.actualTransferred,
+    this.flags = const [],
   });
+
+  bool get hasLr => previousLrBonus != null;
 
   /// e.g. `5–11 Oct 2026`, or `—` for a legacy report with no dates.
   String get weekLabel => Formatters.periodLabel(periodStart, periodEnd);
@@ -176,6 +201,14 @@ class WeekEntry {
       payableBonus: toDouble(json['payable_bonus']),
       carryForwardBalance: toDouble(json['carry_forward_balance']),
       sendStatus: json['send_status'] as String? ?? 'pending',
+      ownLb: toDoubleOrNull(json['own_lb']),
+      totalRb: toDoubleOrNull(json['total_rb']),
+      totalBonus: toDoubleOrNull(json['total_bonus']),
+      previousLrBonus: toDoubleOrNull(json['previous_lr_bonus']),
+      previousLrSource: json['previous_lr_source'] as String?,
+      lrSurplus: toDoubleOrNull(json['lr_surplus']),
+      actualTransferred: toDoubleOrNull(json['actual_transferred']),
+      flags: (json['flags'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
     );
   }
 }

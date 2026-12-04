@@ -29,7 +29,7 @@ binary-float surprise.
 """
 
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_DOWN, ROUND_HALF_UP, Decimal
 from typing import Union
 
 Number = Union[int, float, str, Decimal]
@@ -125,3 +125,39 @@ def settle_balance(
         payable_bonus=payable,
         carry_forward_balance=carry,
     )
+
+
+# --- Bonus-sheet figures: whole coins, L.B / R.B / T.B, LR surplus -----------------
+#
+# The bonus sheets show whole coins. Reference sheets (see tests/test_lr_bonus.py):
+#     3% of 121,924 = 3,657.72 -> sheet L.B 3,658   (nearest coin)
+#     3% of   4,003 =   120.09 -> sheet L.B   120
+#     10% of     95 =     9.50 -> sheet R.B     9   (a tie goes DOWN)
+#     total R.B = round(9.5 + 12,192.4) = 12,202    (the TOTAL is the rounded sum of the
+#                                                    EXACT referral bonuses, not the sum of
+#                                                    the rounded lines: 9 + 12,192 = 12,201)
+# so coins() rounds to the nearest whole coin with ties going toward zero, and totals are
+# taken over exact (unrounded) amounts. These functions are separate from the 2-decimal
+# money() rules above, which keep driving the Win/Loss carry-forward unchanged.
+
+COIN = Decimal("1")
+NO_COINS = Decimal("0")
+
+
+def coins(value: Number) -> Decimal:
+    """Nearest whole coin, ties toward zero, never negative zero."""
+    rounded = to_decimal(value).quantize(COIN, rounding=ROUND_HALF_DOWN)
+    return NO_COINS if rounded == 0 else rounded
+
+
+def exact_adjustment(profit_loss: Number, rate: Number) -> Decimal:
+    """The same sign rule as _adjustment (loss -> +, win -> -) but UNROUNDED."""
+    pl = to_decimal(profit_loss)
+    r = validate_rate(rate)
+    return -(pl * r) if pl != 0 else NO_COINS
+
+
+def lr_surplus(previous_lr_bonus: Number, total_bonus: Number) -> Decimal:
+    """LR Bonus Surplus = MAX(Previous LR Bonus - Current T.B, 0)."""
+    surplus = to_decimal(previous_lr_bonus) - to_decimal(total_bonus)
+    return surplus if surplus > 0 else NO_COINS

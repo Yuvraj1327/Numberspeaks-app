@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional
 import pdfplumber
 
 from app.schemas.report import ExtractedRecord
+from app.services.sheet_extractor import looks_like_bonus_sheet, parse_bonus_sheet_page
 
 # Canonical field order — also the fallback column order when a page's
 # header row can't be confidently detected.
@@ -255,6 +256,24 @@ def extract_records_from_pdf(
 
             for page_number, page in enumerate(pdf.pages, start=1):
                 result.pages_processed += 1
+
+                # The newer "bonus sheet" format (CLIENT / P/L / L.B / R.N / R.B / T.B blocks)
+                # is read from the page text. A page that is not one falls through to the
+                # classic "Party Profit Loss" table below, exactly as before.
+                try:
+                    page_text = page.extract_text() or ""
+                except Exception:  # noqa: BLE001 - a text-layer problem must not break table PDFs
+                    page_text = ""
+                if looks_like_bonus_sheet(page_text):
+                    sheet_records = parse_bonus_sheet_page(page_text, page_number, result.warnings)
+                    result.records.extend(sheet_records)
+                    page.flush_cache()
+                    if on_page_done:
+                        on_page_done(page_number, len(pdf.pages))
+                    if not sheet_records:
+                        result.warnings.append(f"Page {page_number}: bonus sheet found but no client could be read.")
+                    continue
+
                 table = _extract_page_table(page)
                 # Release this page's parsed layout so memory stays flat on
                 # PDFs with many pages.

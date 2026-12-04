@@ -1,3 +1,88 @@
+/// One referral (R.N) behind a client's R.B for the week. Mirrors `ReferralLine`
+/// (app/schemas/bonus.py). `rb` is what the app calculated; `sourceRb` is what the
+/// imported bonus sheet printed (kept as imported, never overwritten).
+class ReferralLine {
+  final String entryId;
+  final String referredUserId;
+  final String? referredName;
+  final String? referredClientId;
+  final double rate;
+  final double? referredPl;
+  final String amountSource;
+  final double? rb;
+  final double? sourceRb;
+  final double? sourceReferredPl;
+
+  const ReferralLine({
+    required this.entryId,
+    required this.referredUserId,
+    this.referredName,
+    this.referredClientId,
+    required this.rate,
+    this.referredPl,
+    this.amountSource = 'report',
+    this.rb,
+    this.sourceRb,
+    this.sourceReferredPl,
+  });
+
+  /// "809" for a client imported from a sheet, otherwise the user's name.
+  String get label => (referredClientId != null && referredClientId!.isNotEmpty)
+      ? referredClientId!
+      : (referredName ?? '—');
+
+  factory ReferralLine.fromJson(Map<String, dynamic> json) {
+    return ReferralLine(
+      entryId: json['entry_id'] as String? ?? '',
+      referredUserId: json['referred_user_id'] as String? ?? '',
+      referredName: json['referred_name'] as String?,
+      referredClientId: json['referred_client_id'] as String?,
+      rate: toDouble(json['rate']),
+      referredPl: toDoubleOrNull(json['referred_pl']),
+      amountSource: json['amount_source'] as String? ?? 'report',
+      rb: toDoubleOrNull(json['rb']),
+      sourceRb: toDoubleOrNull(json['source_rb']),
+      sourceReferredPl: toDoubleOrNull(json['source_referred_pl']),
+    );
+  }
+}
+
+/// Mirrors `LrLedgerEntry` (app/schemas/lr.py): one client's LR Bonus ledger row for one week.
+class LrLedgerEntry {
+  final String reportId;
+  final String userId;
+  final double previousLrBonus;
+  final String previousLrSource;
+  final double totalBonus;
+  final double lrSurplus;
+  final double? actualTransferred;
+
+  const LrLedgerEntry({
+    required this.reportId,
+    required this.userId,
+    required this.previousLrBonus,
+    required this.previousLrSource,
+    required this.totalBonus,
+    required this.lrSurplus,
+    required this.actualTransferred,
+  });
+
+  factory LrLedgerEntry.fromJson(Map<String, dynamic> json) {
+    return LrLedgerEntry(
+      reportId: json['report_id'] as String? ?? '',
+      userId: json['user_id'] as String? ?? '',
+      previousLrBonus: toDouble(json['previous_lr_bonus']),
+      previousLrSource: json['previous_lr_source'] as String? ?? 'none',
+      totalBonus: toDouble(json['total_bonus']),
+      lrSurplus: toDouble(json['lr_surplus']),
+      actualTransferred: toDoubleOrNull(json['actual_transferred']),
+    );
+  }
+}
+
+List<String> toStringList(dynamic value) =>
+    value is List ? value.map((e) => e.toString()).toList() : const <String>[];
+
 /// Mirrors `BonusResult` (app/schemas/bonus.py) exactly.
 ///
 /// The calculation fields are all null until the admin has confirmed the
@@ -59,6 +144,37 @@ class BonusResult {
   final String? referrerName;
   final int referredCount;
 
+  // --- Bonus sheet: Client ID, L.B / R.B / T.B (null for classic-format weeks) ---
+
+  /// The CLIENT column of the bonus sheet: the stable identifier of this user.
+  final String? clientId;
+
+  /// Own L.B (personal rate x this week's P/L, whole coins), total R.B (rounded sum of
+  /// the exact referral bonuses) and T.B = own L.B + total R.B.
+  final double? ownLb;
+  final double? totalRb;
+  final double? totalBonus;
+
+  /// The same figures exactly as printed on the imported sheet (never overwritten).
+  final double? sourceOwnLb;
+  final double? sourceTotalRb;
+  final double? sourceTotalBonus;
+
+  /// Differences between the sheet and the calculation, and missing-data warnings.
+  final List<String> importFlags;
+  final List<String> calcFlags;
+  final List<ReferralLine> referralLines;
+
+  // --- LR Bonus ledger (separate from the Win/Loss carry-forward) ---
+
+  /// 'ledger' (previous week's T.B), 'manual', 'none' (first report) or 'missing'.
+  final double? previousLrBonus;
+  final String? previousLrSource;
+  final double? lrSurplus;
+
+  /// Coins actually transferred, entered by the admin. Null = not recorded yet.
+  final double? actualTransferred;
+
   const BonusResult({
     required this.bonusResultId,
     required this.reportId,
@@ -91,7 +207,29 @@ class BonusResult {
     this.referrerUserId,
     this.referrerName,
     this.referredCount = 0,
+    this.clientId,
+    this.ownLb,
+    this.totalRb,
+    this.totalBonus,
+    this.sourceOwnLb,
+    this.sourceTotalRb,
+    this.sourceTotalBonus,
+    this.importFlags = const [],
+    this.calcFlags = const [],
+    this.referralLines = const [],
+    this.previousLrBonus,
+    this.previousLrSource,
+    this.lrSurplus,
+    this.actualTransferred,
   });
+
+  /// This week has bonus-sheet figures (a calculation produced T.B).
+  bool get hasSheetBonus => isCalculated && totalBonus != null;
+
+  /// The LR ledger has a row for this week.
+  bool get hasLrLedger => previousLrBonus != null;
+
+  List<String> get allFlags => [...importFlags, ...calcFlags];
 
   bool get hasReferrer => referrerName != null && referrerName!.isNotEmpty;
 
@@ -131,6 +269,11 @@ class BonusResult {
     String? sendError,
     bool clearSendError = false,
     String? sentAt,
+    double? previousLrBonus,
+    String? previousLrSource,
+    double? lrSurplus,
+    double? actualTransferred,
+    bool clearActualTransferred = false,
   }) {
     return BonusResult(
       bonusResultId: bonusResultId,
@@ -164,6 +307,20 @@ class BonusResult {
       referrerUserId: referrerUserId,
       referrerName: referrerName,
       referredCount: referredCount,
+      clientId: clientId,
+      ownLb: ownLb,
+      totalRb: totalRb,
+      totalBonus: totalBonus,
+      sourceOwnLb: sourceOwnLb,
+      sourceTotalRb: sourceTotalRb,
+      sourceTotalBonus: sourceTotalBonus,
+      importFlags: importFlags,
+      calcFlags: calcFlags,
+      referralLines: referralLines,
+      previousLrBonus: previousLrBonus ?? this.previousLrBonus,
+      previousLrSource: previousLrSource ?? this.previousLrSource,
+      lrSurplus: lrSurplus ?? this.lrSurplus,
+      actualTransferred: clearActualTransferred ? null : (actualTransferred ?? this.actualTransferred),
     );
   }
 
@@ -200,6 +357,22 @@ class BonusResult {
       referrerUserId: json['referrer_user_id'] as String?,
       referrerName: json['referrer_name'] as String?,
       referredCount: toInt(json['referred_count']),
+      clientId: json['client_id'] as String?,
+      ownLb: toDoubleOrNull(json['own_lb']),
+      totalRb: toDoubleOrNull(json['total_rb']),
+      totalBonus: toDoubleOrNull(json['total_bonus']),
+      sourceOwnLb: toDoubleOrNull(json['source_own_lb']),
+      sourceTotalRb: toDoubleOrNull(json['source_total_rb']),
+      sourceTotalBonus: toDoubleOrNull(json['source_total_bonus']),
+      importFlags: toStringList(json['import_flags']),
+      calcFlags: toStringList(json['calc_flags']),
+      referralLines: (json['referral_lines'] as List<dynamic>? ?? [])
+          .map((e) => ReferralLine.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      previousLrBonus: toDoubleOrNull(json['previous_lr_bonus']),
+      previousLrSource: json['previous_lr_source'] as String?,
+      lrSurplus: toDoubleOrNull(json['lr_surplus']),
+      actualTransferred: toDoubleOrNull(json['actual_transferred']),
     );
   }
 }

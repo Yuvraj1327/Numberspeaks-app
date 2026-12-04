@@ -18,6 +18,21 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class ReferralLine(BaseModel):
+    """One referral (R.N) behind a user's R.B in one week."""
+
+    entry_id: str
+    referred_user_id: str
+    referred_name: Optional[str] = None
+    referred_client_id: Optional[str] = None
+    rate: float
+    referred_pl: Optional[float] = Field(None, description="The P/L the R.B was calculated on (weekly difference, or manual).")
+    amount_source: str = "report"
+    rb: Optional[float] = Field(None, description="Calculated whole-coin R.B for this referral.")
+    source_rb: Optional[float] = Field(None, description="R.B printed on the sheet for this referral, if imported.")
+    source_referred_pl: Optional[float] = None
+
+
 class BonusResult(BaseModel):
     bonus_result_id: str
     report_id: str
@@ -70,6 +85,28 @@ class BonusResult(BaseModel):
         None, description="final_balance if negative (carried to the next period), else 0."
     )
     calculated_at: Optional[str] = None
+
+    # --- Bonus sheet: Client ID, L.B / R.B / T.B ----------------------------------
+    client_id: Optional[str] = None
+    own_lb: Optional[float] = Field(None, description="Own L.B: personal rate x weekly P/L, whole coins (loss +, win -).")
+    total_rb: Optional[float] = Field(None, description="Total R.B: rounded sum of the exact referral bonuses.")
+    total_bonus: Optional[float] = Field(None, description="Total Bonus T.B = own L.B + total R.B.")
+    source_own_lb: Optional[float] = Field(None, description="L.B as printed on the imported sheet (never overwritten).")
+    source_total_rb: Optional[float] = None
+    source_total_bonus: Optional[float] = None
+    import_flags: List[str] = Field(default_factory=list)
+    calc_flags: List[str] = Field(
+        default_factory=list, description="Calculated-vs-sheet differences and missing-data warnings."
+    )
+    referral_lines: List[ReferralLine] = Field(default_factory=list)
+
+    # --- LR Bonus ledger (separate from the Win/Loss carry-forward) -------------------
+    previous_lr_bonus: Optional[float] = None
+    previous_lr_source: Optional[str] = Field(None, description="'ledger', 'manual', 'none' or 'missing'.")
+    lr_surplus: Optional[float] = Field(None, description="MAX(previous LR bonus - T.B, 0).")
+    actual_transferred: Optional[float] = Field(
+        None, description="Coins actually transferred, entered by the admin. None = not recorded."
+    )
 
     # --- WhatsApp sending via No1API (latest attempt) ---------------------
     send_status: str = Field(

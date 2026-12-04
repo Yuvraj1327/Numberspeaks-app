@@ -27,21 +27,40 @@ BACKUP_VERSION = 1
 
 # Restore order matters (foreign keys): parents before children.
 COLUMNS: Dict[str, Tuple[str, ...]] = {
-    "users": ("id", "name", "level", "whatsapp_number", "is_active", "created_at"),
+    "users": ("id", "name", "client_id", "level", "whatsapp_number", "is_active", "created_at"),
     "reports": (
         "id", "file_name", "file_path", "status", "uploaded_at", "period_start", "period_end",
-        "user_count", "payable_user_count", "total_payable", "calculated_at",
+        "user_count", "payable_user_count", "total_payable", "calculated_at", "file_hash",
     ),
     "bonus_results": (
         "id", "report_id", "user_id", "casino_pts", "sport_pts", "third_party_pts", "profit_loss", "ptype",
         "bonus_amount", "calculation_status", "created_at", "personal_rate_used", "personal_adjustment",
         "referral_adjustment", "previous_balance", "final_balance", "payable_bonus", "carry_forward_balance",
         "calculated_at", "whatsapp_send_status", "whatsapp_send_error", "whatsapp_sent_at",
+        # weekly difference (cumulative totals) and the bonus-sheet figures
+        "previous_report_total", "current_report_total", "weekly_change", "bonus_basis",
+        "source_own_lb", "source_total_rb", "source_total_bonus", "import_flags",
+        "own_lb", "total_rb", "total_bonus", "calc_flags",
     ),
     "referrers": ("id", "user_id", "display_name", "notes", "default_rate", "is_active", "created_at"),
     "referral_entries": (
         "id", "report_id", "referrer_user_id", "referred_user_id", "rate", "manual_amount", "note",
-        "amount", "adjustment", "calculated_at", "created_at",
+        "amount", "adjustment", "calculated_at", "created_at", "source_rb", "source_referred_pl", "rb_coins",
+    ),
+    # Append-only audit rows and the LR ledger (parents first: ledger before its history).
+    "calculation_history": (
+        "id", "run_id", "report_id", "bonus_result_id", "user_id", "profit_loss", "previous_report_total",
+        "weekly_change", "personal_rate", "personal_adjustment", "referral_adjustment", "previous_balance",
+        "final_balance", "payable_bonus", "carry_forward_balance", "own_lb", "total_rb", "total_bonus",
+        "calculated_at",
+    ),
+    "lr_bonus_ledger": (
+        "id", "report_id", "user_id", "previous_lr_bonus", "previous_lr_source", "total_bonus", "lr_surplus",
+        "actual_transferred", "transferred_updated_at", "note", "created_at", "updated_at",
+    ),
+    "lr_bonus_history": (
+        "id", "ledger_id", "report_id", "user_id", "event", "previous_lr_bonus", "total_bonus", "lr_surplus",
+        "actual_transferred", "created_at",
     ),
 }
 SETTINGS_COLUMNS = ("personal_rate", "referral_rate", "whatsapp_template")
@@ -149,9 +168,12 @@ def users_csv(db: Client, owner_id: str) -> str:
     users = list_users(db, owner_id)
     balances = previous_balances(db, owner_id)
     return _csv(
-        ["user_id", "name", "level", "whatsapp_number", "carried_balance"],
+        ["user_id", "name", "level", "whatsapp_number", "carried_balance", "client_id"],
         [
-            [u["id"], _text(u.get("name")), _text(u.get("level")), _text(u.get("whatsapp_number")), balances.get(u["id"], "")]
+            [
+                u["id"], _text(u.get("name")), _text(u.get("level")), _text(u.get("whatsapp_number")),
+                balances.get(u["id"], ""), _text(u.get("client_id")),
+            ]
             for u in users
         ],
     )
@@ -165,30 +187,54 @@ def referrals_csv(db: Client, owner_id: str) -> str:
                 e.period_start or "", e.period_end or "", e.referrer_user_id, _text(e.referrer_name),
                 e.referred_user_id, _text(e.referred_name), e.amount if e.amount is not None else "",
                 e.amount_source, e.rate, e.adjustment if e.adjustment is not None else "", _text(e.note),
+                # appended: the whole-coin R.B and the sheet's own printed values
+                e.rb_coins if e.rb_coins is not None else "", e.source_rb if e.source_rb is not None else "",
+                e.source_referred_pl if e.source_referred_pl is not None else "",
             ]
         )
     return _csv(
         ["period_start", "period_end", "referrer_id", "referrer_name", "referred_id", "referred_name",
-         "profit_loss", "amount_source", "rate", "adjustment", "note"],
+         "profit_loss", "amount_source", "rate", "adjustment", "note", "rb_coins", "sheet_rb", "sheet_referred_pl"],
         rows,
     )
 
 
 def report_csv(db: Client, owner_id: str, report_id: str) -> str:
+    from app.services.lr_service import annotate_lr
+    from app.services.referral_service import annotate_results
     from app.services.reports_service import get_bonus_results_for_report, to_bonus_result
 
+    results = [to_bonus_result(raw) for raw in get_bonus_results_for_report(db, owner_id, report_id)]
+    results = annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
+
+    def blank(value):
+        return "" if value is None else value
+
     rows = []
-    for raw in get_bonus_results_for_report(db, owner_id, report_id):
-        r = to_bonus_result(raw)
+    for r in results:
+        referrals = "; ".join(
+            f"{line.referred_client_id or line.referred_name}:{blank(line.rb)}" for line in r.referral_lines
+        )
         rows.append(
             [
                 r.user_id, _text(r.user_name), _text(r.level), _text(r.whatsapp_number), r.profit_loss,
                 r.personal_adjustment, r.referral_adjustment, r.previous_balance, r.final_balance,
                 r.payable_bonus, r.carry_forward_balance,
+                # appended (existing columns above keep their positions)
+                _text(r.client_id), blank(r.previous_report_total), blank(r.current_report_total),
+                blank(r.weekly_change), blank(r.bonus_basis), blank(r.personal_rate_used),
+                blank(r.own_lb), _text(referrals), blank(r.total_rb), blank(r.total_bonus),
+                blank(r.source_own_lb), blank(r.source_total_rb), blank(r.source_total_bonus),
+                blank(r.previous_lr_bonus), _text(r.previous_lr_source), blank(r.lr_surplus),
+                blank(r.actual_transferred), _text(" | ".join([*r.import_flags, *r.calc_flags])),
             ]
         )
     return _csv(
         ["user_id", "name", "level", "whatsapp_number", "profit_loss", "personal_adjustment",
-         "referral_adjustment", "previous_balance", "final_balance", "payable_bonus", "carry_forward_balance"],
+         "referral_adjustment", "previous_balance", "final_balance", "payable_bonus", "carry_forward_balance",
+         "client_id", "previous_report_total", "current_report_total", "weekly_change", "bonus_basis",
+         "personal_rate_used", "own_lb", "referral_rb", "total_rb", "total_bonus", "sheet_own_lb",
+         "sheet_total_rb", "sheet_total_bonus", "previous_lr_bonus", "previous_lr_source", "lr_surplus",
+         "actual_transferred", "flags"],
         rows,
     )

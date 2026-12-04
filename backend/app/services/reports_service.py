@@ -154,14 +154,32 @@ def create_report(
     file_name: str,
     period_start: Optional[str] = None,
     period_end: Optional[str] = None,
+    file_hash: Optional[str] = None,
 ) -> dict:
     """Inserts the initial reports row. file_path is filled in once the
     file has actually been stored (see update_report_file_path)."""
     row = {"owner_id": owner_id, "file_name": file_name, "file_path": "", "status": "uploaded"}
+    if file_hash:
+        row["file_hash"] = file_hash
     if period_start and period_end:
         row["period_start"] = period_start
         row["period_end"] = period_end
     return db.table("reports").insert(row).execute().data[0]
+
+
+def find_report_by_hash(db: Client, owner_id: str, file_hash: str) -> Optional[dict]:
+    """This admin's report that was imported from byte-identical file content, if any."""
+    res = (
+        db.table("reports")
+        .select("*")
+        .eq("owner_id", owner_id)
+        .eq("file_hash", file_hash)
+        .neq("status", "failed")  # a failed upload must be retryable with the same file
+        .order("uploaded_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    return res.data[0] if res.data else None
 
 
 def find_period_conflicts(
@@ -232,7 +250,7 @@ def delete_report(db: Client, owner_id: str, report: dict) -> bool:
     """
     report_id = report["id"]
     db.table("reports").delete().eq("owner_id", owner_id).eq("id", report_id).execute()
-    for table in ("calculation_history", "referral_entries", "bonus_results"):
+    for table in ("lr_bonus_history", "lr_bonus_ledger", "calculation_history", "referral_entries", "bonus_results"):
         db.table(table).delete().eq("owner_id", owner_id).eq("report_id", report_id).execute()
 
     file_path = report.get("file_path") or ""
@@ -268,10 +286,12 @@ def upload_pdf_to_storage(db: Client, report_id: str, file_name: str, file_bytes
 BONUS_RESULT_SELECT = (
     "id, report_id, user_id, casino_pts, sport_pts, third_party_pts, "
     "profit_loss, ptype, bonus_amount, calculation_status, created_at, "
+    "previous_report_total, current_report_total, weekly_change, bonus_basis, "
     "personal_rate_used, personal_adjustment, referral_adjustment, "
     "previous_balance, final_balance, payable_bonus, carry_forward_balance, "
     "calculated_at, whatsapp_send_status, whatsapp_send_error, whatsapp_sent_at, "
-    "users(id, name, level, whatsapp_number)"
+    "source_own_lb, source_total_rb, source_total_bonus, import_flags, own_lb, total_rb, total_bonus, calc_flags, "
+    "users(id, name, level, whatsapp_number, client_id)"
 )
 
 
@@ -395,6 +415,15 @@ def to_bonus_result(row: dict) -> BonusResult:
         payable_bonus=_f(row.get("payable_bonus")),
         carry_forward_balance=_f(row.get("carry_forward_balance")),
         calculated_at=row.get("calculated_at"),
+        client_id=user.get("client_id"),
+        own_lb=_f(row.get("own_lb")),
+        total_rb=_f(row.get("total_rb")),
+        total_bonus=_f(row.get("total_bonus")),
+        source_own_lb=_f(row.get("source_own_lb")),
+        source_total_rb=_f(row.get("source_total_rb")),
+        source_total_bonus=_f(row.get("source_total_bonus")),
+        import_flags=list(row.get("import_flags") or []),
+        calc_flags=list(row.get("calc_flags") or []),
         send_status=row.get("whatsapp_send_status") or "pending",
         send_error=row.get("whatsapp_send_error"),
         sent_at=row.get("whatsapp_sent_at"),
@@ -411,6 +440,7 @@ def get_or_create_user(
     name: str,
     level: Optional[str] = None,
     whatsapp_number: Optional[str] = None,
+    client_id: Optional[str] = None,
 ) -> str:
     """
     Finds this admin's user by exact name, or creates one.
@@ -443,7 +473,15 @@ def get_or_create_user(
     try:
         inserted = (
             db.table("users")
-            .insert({"owner_id": owner_id, "name": name, "level": level, "whatsapp_number": whatsapp_number})
+            .insert(
+                {
+                    "owner_id": owner_id,
+                    "name": name,
+                    "level": level,
+                    "whatsapp_number": whatsapp_number,
+                    **({"client_id": client_id} if client_id else {}),
+                }
+            )
             .execute()
         )
         return inserted.data[0]["id"]
@@ -455,6 +493,32 @@ def get_or_create_user(
         if again.data:
             return again.data[0]["id"]
         raise
+
+
+def resolve_existing_user(
+    users_by_name: dict, users_by_client: dict, name: str, client_id: Optional[str]
+) -> Tuple[Optional[dict], Optional[str]]:
+    """
+    Maps a report row to one of this admin's EXISTING users without ever creating a duplicate.
+
+    Classic rows (no Client ID): matched by exact name, as always.
+    Bonus-sheet rows: matched by Client ID first; otherwise by a user already named like the
+    Client ID that has no Client ID yet (it is ADOPTED, not duplicated).
+
+    Returns (user, conflict). `conflict` is a message when the name is already taken by a user
+    that belongs to a DIFFERENT Client ID: nothing is guessed, the row is reported and skipped.
+    """
+    if not client_id:
+        return users_by_name.get(name), None
+    user = users_by_client.get(client_id)
+    if user is not None:
+        return user, None
+    named = users_by_name.get(name)
+    if named is None:
+        return None, None
+    if not named.get("client_id"):
+        return named, None
+    return None, f"A user named '{name}' already exists for Client ID {named['client_id']}"
 
 
 def save_extracted_records(
@@ -487,45 +551,69 @@ def save_extracted_records(
 
     existing_rows = fetch_all(
         lambda a, b: db.table("users")
-        .select("id, name, level, whatsapp_number")
+        .select("id, name, level, whatsapp_number, client_id")
         .eq("owner_id", owner_id)
         .order("id")
         .range(a, b)
         .execute()
     )
     users_by_name = {row["name"]: row for row in existing_rows}
-    preexisting = set(users_by_name)
+    users_by_client = {row["client_id"]: row for row in existing_rows if row.get("client_id")}
+
+    # Which user each record belongs to (keyed by id(record)); existing ones first.
+    resolved: dict = {}
+    existing_ids = set()
+    to_create: List[ExtractedRecord] = []
+    for r in unique:
+        user, conflict = resolve_existing_user(users_by_name, users_by_client, r.user_name, r.client_id)
+        if conflict:
+            warnings.append(f"Client {r.client_id} (page {r.source_page}) skipped — {conflict}.")
+            continue
+        if user is None:
+            to_create.append(r)
+        else:
+            resolved[id(r)] = user
+            existing_ids.add(id(r))
 
     # --- create users we haven't seen before (bulk) --------------------------
-    to_create = [r for r in unique if r.user_name not in users_by_name]
     for chunk in chunked(to_create, INSERT_CHUNK):
         payload = [
-            {"owner_id": owner_id, "name": r.user_name, "level": r.level, "whatsapp_number": r.whatsapp_number}
+            {
+                "owner_id": owner_id,
+                "name": r.user_name,
+                "level": r.level,
+                "whatsapp_number": r.whatsapp_number,
+                **({"client_id": r.client_id} if r.client_id else {}),
+            }
             for r in chunk
         ]
         try:
             created = db.table("users").insert(payload).execute()
-            for row in created.data:
-                users_by_name[row["name"]] = row
+            by_name = {row["name"]: row for row in created.data}
+            for r in chunk:
+                if r.user_name in by_name:
+                    resolved[id(r)] = by_name[r.user_name]
         except Exception as exc:  # noqa: BLE001
             logger.warning("Bulk user insert failed (%s); retrying row by row", safe_error(exc))
             for r in chunk:
                 try:
-                    user_id = get_or_create_user(db, owner_id, r.user_name, r.level, r.whatsapp_number)
-                    users_by_name[r.user_name] = {"id": user_id, "name": r.user_name}
+                    user_id = get_or_create_user(db, owner_id, r.user_name, r.level, r.whatsapp_number, r.client_id)
+                    resolved[id(r)] = {"id": user_id, "name": r.user_name}
                 except Exception as row_exc:  # noqa: BLE001
                     warnings.append(f"Could not save user '{r.user_name}' (page {r.source_page}).")
 
     # --- refresh details of users that already existed -------------------------
     for r in unique:
-        if r.user_name not in preexisting:
+        if id(r) not in existing_ids:
             continue
-        user = users_by_name[r.user_name]
+        user = resolved[id(r)]
         updates = {}
         if r.level and user.get("level") != r.level:
             updates["level"] = r.level
         if r.whatsapp_number and not user.get("whatsapp_number"):
             updates["whatsapp_number"] = r.whatsapp_number
+        if r.client_id and not user.get("client_id"):
+            updates["client_id"] = r.client_id  # adopt: this user is now linked to the Client ID
         if updates:
             try:
                 db.table("users").update(updates).eq("owner_id", owner_id).eq("id", user["id"]).execute()
@@ -535,23 +623,32 @@ def save_extracted_records(
     # --- insert the report's rows (bulk) ----------------------------------------
     rows = []
     for r in unique:
-        user = users_by_name.get(r.user_name)
+        user = resolved.get(id(r))
         if not user:
             continue  # its user could not be saved; a warning was already recorded
-        rows.append(
-            {
-                "owner_id": owner_id,
-                "report_id": report_id,
-                "user_id": user["id"],
-                "casino_pts": r.casino_pts,
-                "sport_pts": r.sport_pts,
-                "third_party_pts": r.third_party_pts,
-                "profit_loss": r.profit_loss,
-                "ptype": r.ptype,
-                "_name": r.user_name,
-                "_page": r.source_page,
-            }
-        )
+        row = {
+            "owner_id": owner_id,
+            "report_id": report_id,
+            "user_id": user["id"],
+            "casino_pts": r.casino_pts,
+            "sport_pts": r.sport_pts,
+            "third_party_pts": r.third_party_pts,
+            "profit_loss": r.profit_loss,
+            "ptype": r.ptype,
+            "_name": r.user_name,
+            "_page": r.source_page,
+        }
+        if r.client_id:
+            # The sheet's own figures, kept exactly as printed (never recalculated or overwritten).
+            row.update(
+                {
+                    "source_own_lb": r.source_own_lb,
+                    "source_total_rb": r.source_total_rb,
+                    "source_total_bonus": r.source_total_bonus,
+                    "import_flags": list(r.import_flags),
+                }
+            )
+        rows.append(row)
 
     saved = 0
     for chunk in chunked(rows, INSERT_CHUNK):

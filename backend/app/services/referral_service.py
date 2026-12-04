@@ -78,6 +78,9 @@ def to_entry(row: dict, names: Dict[str, str], report: Optional[dict] = None) ->
         rate=float(row["rate"]),
         amount=None if amount is None else float(amount),
         adjustment=None if row.get("adjustment") is None else float(row["adjustment"]),
+        rb_coins=None if row.get("rb_coins") is None else float(row["rb_coins"]),
+        source_rb=None if row.get("source_rb") is None else float(row["source_rb"]),
+        source_referred_pl=None if row.get("source_referred_pl") is None else float(row["source_referred_pl"]),
         calculated_at=row.get("calculated_at"),
         created_at=row.get("created_at"),
     )
@@ -227,7 +230,7 @@ def update_entry(db: Client, owner_id: str, report: dict, entry_id: str, payload
     if changes:
         # The stored adjustment is stale until the report is recalculated.
         if set(changes) & {"rate", "manual_amount"}:
-            changes.update({"adjustment": None, "calculated_at": None})
+            changes.update({"adjustment": None, "rb_coins": None, "calculated_at": None})
         db.table("referral_entries").update(changes).eq("owner_id", owner_id).eq("id", entry_id).execute()
         if set(changes) & {"rate", "manual_amount"} and report.get("status") == "completed":
             update_report_status(db, owner_id, report_id, "processing")

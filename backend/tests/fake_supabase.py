@@ -37,10 +37,11 @@ def _now() -> str:
 # table -> list of unique column tuples; a (cols, partial_not_null_col) pair
 # means "unique only where that column is not null".
 UNIQUES: Dict[str, List[Any]] = {
-    "users": [(("owner_id", "name"), "owner_id")],
+    "users": [(("owner_id", "name"), "owner_id"), (("owner_id", "client_id"), lambda r: r.get("owner_id") is not None and r.get("client_id") is not None)],
     "bonus_results": [(("report_id", "user_id"), None)],
     "referral_entries": [(("owner_id", "report_id", "referred_user_id"), None)],
     "bonus_settings": [(("owner_id",), None)],
+    "lr_bonus_ledger": [(("owner_id", "report_id", "user_id"), None)],
     "referrers": [(("owner_id", "user_id"), None)],
     # mirrors uq_whatsapp_sends_one_active (partial: only the in-flight 'sending' row)
     "whatsapp_sends": [(("bonus_result_id",), lambda r: r.get("status") == "sending")],

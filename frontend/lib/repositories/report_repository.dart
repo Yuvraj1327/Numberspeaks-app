@@ -106,6 +106,19 @@ class ReportRepository extends ChangeNotifier {
   Future<BonusResult> getUserResult(String reportId, String userId) =>
       _bonusApi.getUserResult(reportId, userId);
 
+  /// Saves the coins the admin actually transferred (and/or a manual Previous LR Bonus)
+  /// for one client in one week. These never change the calculation; screens apply the
+  /// returned ledger row locally.
+  Future<LrLedgerEntry> updateLrLedger(
+    String reportId,
+    String userId,
+    Map<String, dynamic> changes,
+  ) async {
+    final entry = await _bonusApi.updateLrLedger(reportId, userId, changes);
+    _changed(structural: false);
+    return entry;
+  }
+
   /// Saves admin corrections to one extracted row. Only the keys in
   /// [changes] are sent.
   Future<BonusResult> correctRow(

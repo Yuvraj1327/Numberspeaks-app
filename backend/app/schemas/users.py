@@ -8,6 +8,7 @@ from pydantic import BaseModel
 class UserProfile(BaseModel):
     user_id: str
     name: str
+    client_id: Optional[str] = None
     level: Optional[str] = None
     whatsapp_number: Optional[str] = None
     carry_forward_balance: Optional[float] = None  # latest balance owed/carried, if ever calculated
@@ -21,6 +22,7 @@ class UserUpdate(BaseModel):
     whatsapp_number: Optional[str] = None
     name: Optional[str] = None
     level: Optional[str] = None
+    client_id: Optional[str] = None  # link this user to a Client ID; empty clears it
 
 
 class HistoryEntry(BaseModel):
@@ -41,6 +43,9 @@ class HistoryEntry(BaseModel):
     final_balance: float
     payable_bonus: float
     carry_forward_balance: float
+    own_lb: Optional[float] = None
+    total_rb: Optional[float] = None
+    total_bonus: Optional[float] = None
 
 
 class UserHistory(BaseModel):
@@ -72,6 +77,15 @@ class WeekEntry(BaseModel):
     payable_bonus: float
     carry_forward_balance: float
     send_status: str = "pending"
+    # Bonus sheet + LR ledger (None for weeks calculated before this feature)
+    own_lb: Optional[float] = None
+    total_rb: Optional[float] = None
+    total_bonus: Optional[float] = None
+    previous_lr_bonus: Optional[float] = None
+    previous_lr_source: Optional[str] = None
+    lr_surplus: Optional[float] = None
+    actual_transferred: Optional[float] = None
+    flags: List[str] = []
 
 
 class UserWeeks(BaseModel):

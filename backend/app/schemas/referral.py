@@ -51,6 +51,9 @@ class ReferralEntry(BaseModel):
     amount: Optional[float] = Field(None, description="Referred user's profit/loss for the period, set on calculation.")
     adjustment: Optional[float] = Field(None, description="+ if the referred user lost, - if they won; set on calculation.")
     amount_source: str = Field("report", description="'report' or 'manual'.")
+    rb_coins: Optional[float] = Field(None, description="Whole-coin R.B calculated for this entry.")
+    source_rb: Optional[float] = Field(None, description="R.B printed on the imported sheet.")
+    source_referred_pl: Optional[float] = None
     note: Optional[str] = None
     period_start: Optional[str] = None
     period_end: Optional[str] = None
