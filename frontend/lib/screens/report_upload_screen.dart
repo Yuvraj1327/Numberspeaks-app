@@ -24,6 +24,9 @@ class ReportUploadScreen extends StatefulWidget {
   static const int maxPeriodDays = 31;
 
   /// Why the chosen period can't be uploaded, or null when it is acceptable.
+  /// Weeks follow each other automatically, so a week a little ahead of today is normal.
+  static const int maxDaysAhead = 366;
+
   static String? periodProblem(DateTimeRange? period, {DateTime? today}) {
     if (period == null) return 'Select the reporting period (required).';
     if (period.end.isBefore(period.start)) return 'The period end date is before its start date.';
@@ -31,10 +34,22 @@ class ReportUploadScreen extends StatefulWidget {
       return 'A reporting period can span at most $maxPeriodDays days.';
     }
     final now = today ?? DateTime.now();
-    if (period.start.isAfter(DateTime(now.year, now.month, now.day).add(const Duration(days: 1)))) {
-      return 'The period start date is in the future.';
+    if (period.start.isAfter(DateTime(now.year, now.month, now.day).add(const Duration(days: maxDaysAhead)))) {
+      return 'The period start date is more than a year ahead.';
     }
     return null;
+  }
+
+  static final DateTime pickerFirstDate = DateTime(2020);
+
+  static DateTime pickerLastDate(DateTime today) => today.add(const Duration(days: maxDaysAhead + 7));
+
+  /// showDateRangePicker asserts when the initial range is outside [first, last] (it crashed on a
+  /// suggested week that started after today), so anything outside is dropped.
+  static DateTimeRange? pickerInitialRange(DateTimeRange? current, DateTime today) {
+    if (current == null) return null;
+    final last = pickerLastDate(today);
+    return current.start.isBefore(pickerFirstDate) || current.end.isAfter(last) ? null : current;
   }
 
   @override
@@ -48,18 +63,20 @@ class _ReportUploadScreenState extends State<ReportUploadScreen> {
   String? _errorMessage;
   UploadReportResponse? _uploadResponse;
 
-  /// The week this PDF covers. REQUIRED and never pre-filled: the admin must pick it (or explicitly
-  /// accept the suggestion), because week order — and every previous-total / carry-forward lookup —
-  /// comes from these dates only, never from the file name.
+  /// The week this PDF covers. It is filled in automatically with the week right after the latest
+  /// report (the current week if there is none yet), so the admin does not type dates every week;
+  /// tapping it changes it. Week order comes from these dates only, never from the file name.
   DateTimeRange? _period;
+  bool _periodEdited = false;
 
-  /// Offered as a one-tap suggestion (the week after the latest report), never applied silently.
-  DateTimeRange? _suggested;
+  /// What the automatic date is based on, e.g. "the week after 30 Nov–6 Dec 2026".
+  String _periodSource = '';
 
   @override
   void initState() {
     super.initState();
-    _suggested = _currentWeek();
+    _period = _currentWeek();
+    _periodSource = 'the current week';
     _suggestNextWeek();
   }
 
@@ -79,21 +96,37 @@ class _ReportUploadScreenState extends State<ReportUploadScreen> {
       final end = DateTime.parse(latest.first.periodEnd!);
       final length = end.difference(start);
       final next = end.add(const Duration(days: 1));
-      setState(() => _suggested = DateTimeRange(start: next, end: next.add(length)));
+      final label = Formatters.periodLabel(latest.first.periodStart, latest.first.periodEnd);
+      setState(() {
+        if (_periodEdited) return; // the admin already chose dates
+        _period = DateTimeRange(start: next, end: next.add(length));
+        _periodSource = 'the week after $label';
+      });
     } on ApiException {
-      // Keep the current-week suggestion; the backend still guards duplicates.
+      // Keep the current week; the backend still guards duplicates and overlaps.
     }
   }
 
   Future<void> _pickPeriod() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final first = ReportUploadScreen.pickerFirstDate;
+    final last = ReportUploadScreen.pickerLastDate(today);
+    final initial = ReportUploadScreen.pickerInitialRange(_period, today);
     final picked = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
-      initialDateRange: _period,
+      firstDate: first,
+      lastDate: last,
+      initialDateRange: initial,
       helpText: 'Select the dates this report covers',
     );
-    if (picked != null) setState(() => _period = picked);
+    if (picked != null) {
+      setState(() {
+        _period = picked;
+        _periodEdited = true;
+        _periodSource = 'chosen by you';
+      });
+    }
   }
 
   Future<void> _pickFile() async {
@@ -263,40 +296,28 @@ class _ReportUploadScreenState extends State<ReportUploadScreen> {
                   ListTile(
                     key: const Key('period-tile'),
                     leading: const Icon(Icons.date_range_outlined, color: AppTheme.primary),
-                    title: const Text('Reporting period (required)'),
+                    title: const Text('Reporting period'),
                     subtitle: Text(
                       _period == null
                           ? 'Not selected — choose the dates this PDF covers'
-                          : Formatters.periodLabel(
-                              Formatters.isoDate(_period!.start), Formatters.isoDate(_period!.end)),
-                      style: TextStyle(color: _period == null ? AppTheme.danger : null),
+                          : '${Formatters.periodLabel(Formatters.isoDate(_period!.start), Formatters.isoDate(_period!.end))}'
+                              '${ReportUploadScreen.periodProblem(_period) == null ? '' : '\n${ReportUploadScreen.periodProblem(_period)} Tap to change.'}',
+                      style: TextStyle(
+                          color: _period == null || ReportUploadScreen.periodProblem(_period) != null
+                              ? AppTheme.danger
+                              : null),
                     ),
                     trailing: const Icon(Icons.edit_calendar_outlined),
                     enabled: _state != _UploadState.uploading,
                     onTap: _state == _UploadState.uploading ? null : _pickPeriod,
                   ),
-                  if (_period == null && _suggested != null)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: TextButton.icon(
-                          key: const Key('use-suggested-period'),
-                          onPressed: _state == _UploadState.uploading
-                              ? null
-                              : () => setState(() => _period = _suggested),
-                          icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-                          label: Text(
-                            'Use suggested: ${Formatters.periodLabel(Formatters.isoDate(_suggested!.start), Formatters.isoDate(_suggested!.end))}',
-                          ),
-                        ),
-                      ),
-                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
                     child: Text(
-                      'Week order, previous totals and carry-forward follow these dates only — '
-                      'never the file name or the upload time.',
+                      _periodSource.isEmpty
+                          ? 'Tap to change the dates.'
+                          : 'Filled in automatically: $_periodSource. Tap to change. Week order and '
+                              'previous totals follow these dates, never the file name.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.black54),
                     ),
                   ),

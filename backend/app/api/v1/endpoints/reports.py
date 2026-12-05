@@ -150,6 +150,7 @@ async def upload_report(
 
 
 MAX_PERIOD_DAYS = 31
+MAX_DAYS_AHEAD = 366
 
 
 def _parse_period(period_start: Optional[str], period_end: Optional[str]):
@@ -168,8 +169,10 @@ def _parse_period(period_start: Optional[str], period_end: Optional[str]):
         raise HTTPException(status_code=422, detail="The period end date is before its start date.")
     if (end - start).days >= MAX_PERIOD_DAYS:
         raise HTTPException(status_code=422, detail=f"A period can span at most {MAX_PERIOD_DAYS} days.")
-    if start > date.today() + timedelta(days=1):
-        raise HTTPException(status_code=422, detail="The period start date is in the future.")
+    # Weeks follow each other automatically (the app fills in the week after the latest report), so a
+    # week dated a little ahead of today is normal; only an obvious typo is refused.
+    if start > date.today() + timedelta(days=MAX_DAYS_AHEAD):
+        raise HTTPException(status_code=422, detail="The period start date is more than a year ahead.")
     return start.isoformat(), end.isoformat()
 
 

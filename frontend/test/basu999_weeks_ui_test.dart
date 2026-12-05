@@ -284,22 +284,19 @@ void main() {
     expect(_lastCalculateBody, isNull);
   });
 
-  testWidgets('upload: the reporting period is required, never pre-filled', (tester) async {
+  testWidgets('upload: the reporting period fills itself with the week after the latest report', (tester) async {
     tester.view.physicalSize = const Size(430, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(wrap(const ReportUploadScreen()));
     await settle(tester);
-    expect(find.text('Reporting period (required)'), findsOneWidget);
-    expect(find.textContaining('Not selected'), findsOneWidget);
-    expect(find.textContaining('never the file name or the upload time'), findsOneWidget);
-    expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('upload-button'))).onPressed, isNull);
-    // the suggestion is only applied when the admin taps it
-    expect(find.byKey(const Key('use-suggested-period')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('use-suggested-period')));
-    await tester.pump();
+    expect(find.text('Reporting period'), findsOneWidget);
+    // nothing to type: the dates are already there, based on the latest report
     expect(find.textContaining('Not selected'), findsNothing);
+    expect(find.textContaining('Filled in automatically: the week after'), findsOneWidget);
     expect(find.byKey(const Key('use-suggested-period')), findsNothing);
+    // latest report is 21–27 Sep 2026 -> the next week is 28 Sep – 4 Oct 2026
+    expect(find.text('28 Sep – 4 Oct 2026'), findsOneWidget);
   });
 
   test('periodProblem: required, ordered, at most 31 days, not in the future', () {
@@ -309,9 +306,29 @@ void main() {
     expect(ReportUploadScreen.periodProblem(r(DateTime(2026, 9, 7), DateTime(2026, 9, 13)), today: today), isNull);
     expect(ReportUploadScreen.periodProblem(r(DateTime(2026, 9, 1), DateTime(2026, 10, 31)), today: today),
         contains('at most 31 days'));
-    expect(ReportUploadScreen.periodProblem(r(DateTime(2027, 1, 5), DateTime(2027, 1, 11)), today: today),
-        contains('future'));
+    expect(ReportUploadScreen.periodProblem(r(DateTime(2028, 1, 5), DateTime(2028, 1, 11)), today: today),
+        contains('more than a year ahead'));
+    // the automatic next week may start a few days ahead of today
+    expect(ReportUploadScreen.periodProblem(r(DateTime(2026, 12, 7), DateTime(2026, 12, 13)), today: today), isNull);
     expect(ReportUploadScreen.periodProblem(r(DateTime(2026, 12, 6), DateTime(2026, 12, 12)), today: today), isNull);
+  });
+
+  test('date picker: a period outside the allowed range is never passed as the initial range', () {
+    final today = DateTime(2026, 12, 5);
+    final future = DateTimeRange(start: DateTime(2026, 12, 7), end: DateTime(2026, 12, 13)); // the crash case
+    final last = ReportUploadScreen.pickerLastDate(today);
+    // 7–13 Dec (the automatic next week) is inside the picker's range, so it opens on it without crashing
+    expect(future.end.isAfter(last), isFalse);
+    expect(ReportUploadScreen.pickerInitialRange(future, today), future);
+    final inRange = DateTimeRange(start: DateTime(2026, 12, 6), end: DateTime(2026, 12, 12));
+    expect(ReportUploadScreen.pickerInitialRange(inRange, today), inRange);
+    expect(
+        ReportUploadScreen.pickerInitialRange(
+            DateTimeRange(start: DateTime(2028, 3, 1), end: DateTime(2028, 3, 7)), today),
+        isNull);
+    expect(ReportUploadScreen.pickerInitialRange(null, today), isNull);
+    final past = DateTimeRange(start: DateTime(2026, 11, 30), end: DateTime(2026, 12, 6));
+    expect(ReportUploadScreen.pickerInitialRange(past, today), past);
   });
 
   test('FirstReportMode wire values and the preview model', () {

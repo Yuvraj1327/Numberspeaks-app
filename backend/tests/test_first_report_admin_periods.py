@@ -318,6 +318,14 @@ def test_admin_rows_never_get_whatsapp_messages(a):
 # --- 3. reporting period is mandatory; order comes from the dates only ------------------------
 
 
+def test_the_week_after_the_latest_report_may_start_after_today(a):
+    # weeks chain automatically, so the next week can be dated a few days ahead of today
+    nxt = date.today() + timedelta(days=2)
+    r = a.post("/reports/upload", files={"file": ("w.pdf", party_pdf(13), "application/pdf")},
+               data={"period_start": nxt.isoformat(), "period_end": (nxt + timedelta(days=6)).isoformat()})
+    assert r.status_code == 200, r.text
+
+
 def test_upload_requires_both_period_dates(a, fake_db):
     f = {"file": ("w.pdf", party_pdf(13), "application/pdf")}
     for data in ({}, {"period_start": "2026-09-07"}, {"period_end": "2026-09-13"}, {"period_start": "", "period_end": ""}):
@@ -332,8 +340,8 @@ def test_upload_requires_both_period_dates(a, fake_db):
         {"period_start": "2026-09-13", "period_end": "2026-09-07"},   # ends before it starts
         {"period_start": "07/09/2026", "period_end": "13/09/2026"},   # not ISO
         {"period_start": "2026-09-01", "period_end": "2026-10-31"},   # longer than a month
-        {"period_start": (date.today() + timedelta(days=30)).isoformat(),
-         "period_end": (date.today() + timedelta(days=36)).isoformat()},   # in the future
+        {"period_start": (date.today() + timedelta(days=400)).isoformat(),
+         "period_end": (date.today() + timedelta(days=406)).isoformat()},   # more than a year ahead (typo)
     ],
 )
 def test_inaccurate_periods_are_rejected(a, data):
