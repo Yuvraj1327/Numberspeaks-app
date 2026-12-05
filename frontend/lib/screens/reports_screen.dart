@@ -15,6 +15,7 @@ import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/screen_header.dart';
 import '../widgets/status_pill.dart';
+import '../widgets/ui_kit.dart';
 
 /// Reports tab (embedded inside [MainShell]): the full report history of the
 /// logged-in admin. It is loaded from the backend (stored in Supabase), so
@@ -71,6 +72,31 @@ class _ReportsTabState extends State<ReportsTab> {
   }
 
   final Set<String> _deleting = {};
+
+  /// 0 = all, 1 = completed, 2 = still being processed (not yet calculated).
+  int _tab = 0;
+
+  List<ReportSummary> get _visibleReports {
+    switch (_tab) {
+      case 1:
+        return _reports.where((r) => r.isCompleted).toList();
+      case 2:
+        return _reports.where((r) {
+          switch (ReportStatus.fromString(r.status)) {
+            case ReportStatus.uploaded:
+            case ReportStatus.processing:
+            case ReportStatus.validating:
+            case ReportStatus.calculating:
+            case ReportStatus.validated:
+              return true;
+            default:
+              return false;
+          }
+        }).toList();
+      default:
+        return _reports;
+    }
+  }
 
   Future<void> _confirmDelete(ReportSummary report) async {
     final name = report.fileName.isNotEmpty ? report.fileName : 'this report';
@@ -137,25 +163,28 @@ class _ReportsTabState extends State<ReportsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final visible = _visibleReports;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: Responsive.pageInsets(context),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          const ScreenHeader(eyebrow: 'Your uploads', title: 'Reports'),
+          const ScreenHeader(
+              eyebrow: 'Your uploads', title: 'Reports', icon: Icons.description_outlined),
           const SizedBox(height: AppSpacing.lg),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _openUpload,
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('Upload Report'),
-            ),
+          GradientButton(
+            onPressed: _openUpload,
+            icon: Icons.upload_file_outlined,
+            label: 'Upload Report',
           ),
-          const SizedBox(height: AppSpacing.lg),
-          const SectionTitle('Report history'),
-          const SizedBox(height: AppSpacing.sm + 4),
+          const SizedBox(height: AppSpacing.md),
+          SegmentedTabs(
+            labels: const ['All Reports', 'Completed', 'Processing'],
+            selected: _tab,
+            onChanged: (i) => setState(() => _tab = i),
+          ),
+          const SizedBox(height: AppSpacing.md),
           if (_loading)
             const Padding(
               padding: EdgeInsets.only(top: AppSpacing.xl),
@@ -174,13 +203,41 @@ class _ReportsTabState extends State<ReportsTab> {
                 message: 'No reports uploaded yet.\nUpload a PDF report to get started.',
               ),
             )
-          else
-            for (final report in _reports)
-              ReportCard(
-                report: report,
-                deleting: _deleting.contains(report.reportId),
-                onDelete: () => _confirmDelete(report),
+          else if (visible.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xl),
+              child: EmptyView(
+                icon: Icons.folder_open_outlined,
+                message: _tab == 1 ? 'No completed reports yet.' : 'No reports are being processed.',
               ),
+            )
+          else
+            LayoutBuilder(builder: (context, constraints) {
+              // Phones: one card per row. Wider windows: two columns.
+              final columns = constraints.maxWidth >= 760 ? 2 : 1;
+              final cards = [
+                for (final report in visible)
+                  ReportCard(
+                    report: report,
+                    deleting: _deleting.contains(report.reportId),
+                    onDelete: () => _confirmDelete(report),
+                  ),
+              ];
+              if (columns == 1) return Column(children: cards);
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var c = 0; c < columns; c++) ...[
+                    if (c > 0) const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(children: [
+                        for (var i = c; i < cards.length; i += columns) cards[i],
+                      ]),
+                    ),
+                  ],
+                ],
+              );
+            }),
           const SizedBox(height: AppSpacing.xl),
         ],
       ),
@@ -202,100 +259,121 @@ class ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final action = resolveNextAction(report.status);
+    final theme = Theme.of(context);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.sm + 4),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const IconBadge(icon: Icons.picture_as_pdf_outlined, color: AppTheme.blue),
-                  const SizedBox(width: AppSpacing.sm + 4),
-                  Expanded(
-                    child: Text(
-                      report.title,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const IconBadge(icon: Icons.picture_as_pdf_outlined, color: AppTheme.blue, size: 46),
+                const SizedBox(width: AppSpacing.sm + 4),
+                Expanded(
+                  child: Text(
+                    report.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                   ),
-                  StatusPill.forReportStatus(ReportStatus.fromString(report.status)),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                StatusPill.forReportStatus(ReportStatus.fromString(report.status)),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.sm,
+              runSpacing: 2,
+              children: [
+                Text(Formatters.dateTime(report.uploadedAt), style: theme.textTheme.bodySmall),
+                if (report.userCount > 0) ...[
+                  const Text('•', style: TextStyle(color: AppTheme.textMuted)),
+                  Text('${report.userCount} user(s)', style: theme.textTheme.bodySmall),
                 ],
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      Formatters.dateTime(report.uploadedAt),
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  if (report.userCount > 0) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    const Text('•', style: TextStyle(color: AppTheme.textMuted)),
-                    const SizedBox(width: AppSpacing.sm),
-                    Text(
-                      '${report.userCount} user(s)',
-                      style: Theme.of(context).textTheme.bodySmall,
+              ],
+            ),
+            if (report.isCompleted && report.totalPayable != null) ...[
+              const SizedBox(height: AppSpacing.sm + 2),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm + 4, vertical: AppSpacing.sm + 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.success.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.groups_rounded, color: AppTheme.success, size: 26),
+                    const SizedBox(width: AppSpacing.sm + 2),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${report.payableUserCount} of ${report.userCount} user(s) payable',
+                            style: const TextStyle(
+                                color: AppTheme.success, fontWeight: FontWeight.w700, fontSize: 13.5),
+                          ),
+                          Text(
+                            '${Formatters.rupees(report.totalPayable!)} total payable',
+                            style: const TextStyle(
+                                color: AppTheme.success, fontWeight: FontWeight.w800, fontSize: 14),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
-                ],
+                ),
               ),
-              if (report.isCompleted && report.totalPayable != null) ...[
-                const SizedBox(height: AppSpacing.sm),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
-                  decoration: BoxDecoration(
-                    color: AppTheme.teal.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${report.payableUserCount} of ${report.userCount} user(s) payable • '
-                    '${Formatters.rupees(report.totalPayable!)} total payable',
-                    style: const TextStyle(color: AppTheme.teal, fontWeight: FontWeight.w600, fontSize: 12.5),
+            ],
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                if (onDelete != null) ...[
+                  deleting
+                      ? const SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Center(
+                            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ),
+                        )
+                      : Tooltip(
+                          message: 'Delete report',
+                          child: Material(
+                            color: AppTheme.danger.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: onDelete,
+                              child: const SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Icon(Icons.delete_outline, color: AppTheme.danger),
+                              ),
+                            ),
+                          ),
+                        ),
+                  const SizedBox(width: AppSpacing.sm + 2),
+                ],
+                // Expanded: the theme's buttons are full-width, which a Row needs bounded.
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: deleting
+                        ? null
+                        : () => Navigator.of(context).pushNamed(action.route, arguments: report.reportId),
+                    icon: Icon(action.icon, size: 20),
+                    label: Text(action.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
               ],
-              const SizedBox(height: AppSpacing.sm),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  if (onDelete != null) ...[
-                    deleting
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-                          )
-                        : IconButton(
-                            tooltip: 'Delete report',
-                            icon: const Icon(Icons.delete_outline, color: AppTheme.danger),
-                            onPressed: onDelete,
-                          ),
-                    const SizedBox(width: AppSpacing.xs),
-                  ],
-                  // Expanded: the theme's buttons are full-width, which a Row needs bounded.
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        onPressed: deleting
-                            ? null
-                            : () => Navigator.of(context).pushNamed(action.route, arguments: report.reportId),
-                        icon: Icon(action.icon, size: 18),
-                        label: Text(action.label),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

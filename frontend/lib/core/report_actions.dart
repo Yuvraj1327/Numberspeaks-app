@@ -26,7 +26,7 @@ ReportNextAction resolveNextAction(String? status) {
       return const ReportNextAction(
         kind: ReportNextActionKind.viewResults,
         label: 'View Results',
-        icon: Icons.list_alt_outlined,
+        icon: Icons.bar_chart_rounded,
       );
     default:
       // uploaded / processing / validated / failed: the admin reviews the

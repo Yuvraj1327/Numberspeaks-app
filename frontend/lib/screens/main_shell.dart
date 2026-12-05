@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/responsive.dart';
+import '../widgets/app_bottom_nav.dart';
+import '../widgets/ui_kit.dart';
 import 'account_screen.dart';
 import 'dashboard_screen.dart';
 import 'reports_screen.dart';
@@ -29,7 +31,16 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  static const _resultsIndex = 2;
   static const _accountIndex = 3;
+
+  static const _navItems = [
+    AppNavItem('Home', Icons.home_outlined, Icons.home_rounded),
+    AppNavItem('Reports', Icons.description_outlined, Icons.description_rounded),
+    AppNavItem('Results', Icons.bar_chart_outlined, Icons.bar_chart_rounded),
+    AppNavItem('Account', Icons.person_outline, Icons.person_rounded),
+    AppNavItem('Settings', Icons.settings_outlined, Icons.settings_rounded),
+  ];
 
   int _index = 0;
 
@@ -38,7 +49,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final tabs = [
-      const DashboardTab(),
+      DashboardTab(onOpenResults: () => _goToTab(_resultsIndex)),
       const ReportsTab(),
       const ResultsTab(),
       const AccountTab(),
@@ -51,64 +62,20 @@ class _MainShellState extends State<MainShell> {
       // under a status bar/notch.
       // On tablets / desktop windows the content stops growing at a readable
       // width and is centred instead of stretching edge to edge.
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: Responsive.maxContentWidth),
-            child: IndexedStack(index: _index, children: tabs),
+      body: PageBackdrop(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: Responsive.maxContentWidth),
+              child: IndexedStack(index: _index, children: tabs),
+            ),
           ),
         ),
       ),
-      bottomNavigationBar: _sizedNavigationBar(
-          context,
-          NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: _goToTab,
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.dashboard_outlined),
-                selectedIcon: Icon(Icons.dashboard),
-                label: 'Dashboard',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.description_outlined),
-                selectedIcon: Icon(Icons.description),
-                label: 'Reports',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.bar_chart_outlined),
-                selectedIcon: Icon(Icons.bar_chart),
-                label: 'Results',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                selectedIcon: Icon(Icons.person),
-                label: 'Account',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: 'Settings',
-              ),
-            ],
-          )),
-    );
-  }
-
-  /// Keeps the five labels readable and unclipped on every phone: the bar is
-  /// a little shorter on narrow screens and its labels follow the system font
-  /// size only up to 1.2x (a bar that grows with huge fonts would eat the page).
-  Widget _sizedNavigationBar(BuildContext context, Widget bar) {
-    final media = MediaQuery.of(context);
-    final compact = Responsive.isCompact(context);
-    return MediaQuery(
-      data: media.copyWith(textScaler: media.textScaler.clamp(maxScaleFactor: 1.2)),
-      child: NavigationBarTheme(
-        data: NavigationBarTheme.of(context).copyWith(
-          height: compact ? 64 : 72,
-          labelPadding: EdgeInsets.zero,
-        ),
-        child: bar,
+      bottomNavigationBar: AppBottomNav(
+        items: _navItems,
+        selectedIndex: _index,
+        onSelected: _goToTab,
       ),
     );
   }

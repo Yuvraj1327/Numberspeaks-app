@@ -192,3 +192,89 @@ def test_referral_uses_the_referred_users_weekly_difference(a):
     boss = by_name(a.calculate(rid2).json()["results"])
     assert boss["R1"]["weekly_change"] == -6000.0
     assert boss["Boss"]["referral_adjustment"] == 600.0   # 10% of the 6,000 lost this week, not of 10,000
+
+
+# --- the three reference weekly PDFs (user 05BASU999) ---------------------------------
+
+UID = "05BASU999"
+
+
+def _three_weeks(a, totals=(-871480, -876980, -894980)):
+    out = []
+    for i, total in enumerate(totals):
+        rid, res = a.run_week([(UID, total)], f"week{13 + i}.pdf")
+        out.append((rid, res[UID]))
+    return out
+
+
+def test_reference_pdfs_13_14_15_weekly_loss_bonus(a):
+    (r13, w13), (r14, w14), (r15, w15) = _three_weeks(a)
+
+    # PDF 13 is the baseline: no earlier report, so the whole total is that week's figure.
+    assert (w13["previous_report_total"], w13["current_report_total"]) == (0.0, -871480.0)
+
+    # PDF 14: -876,980 vs -871,480 -> 5,500 additional loss -> +3% = 165 (not 3% of 876,980).
+    assert (w14["previous_report_total"], w14["current_report_total"]) == (-871480.0, -876980.0)
+    assert (w14["weekly_change"], w14["bonus_basis"]) == (-5500.0, -5500.0)
+    assert w14["personal_adjustment"] == 165.0 and w14["personal_rate_used"] == 0.03
+
+    # PDF 15: -894,980 vs -876,980 -> 18,000 additional loss -> +540.
+    assert (w15["previous_report_total"], w15["current_report_total"]) == (-876980.0, -894980.0)
+    assert (w15["weekly_change"], w15["personal_adjustment"]) == (-18000.0, 540.0)
+    assert (w15["own_lb"], w15["total_bonus"]) == (540.0, 540.0)
+    # nothing was owed from before, so each weekly bonus is paid in full
+    assert (w14["payable_bonus"], w15["payable_bonus"]) == (165.0, 540.0)
+
+
+def test_reference_pdfs_recalculation_never_double_counts(a):
+    (r13, _), (r14, _), (r15, _) = _three_weeks(a)
+    # the latest week can be recalculated any number of times with identical figures
+    for _ in range(3):
+        row = by_name(a.calculate(r15).json()["results"])[UID]
+        assert (row["previous_report_total"], row["weekly_change"], row["personal_adjustment"]) == (
+            -876980.0, -18000.0, 540.0)
+        assert row["payable_bonus"] == 540.0
+    # older weeks are locked once a newer one is calculated, so they cannot be re-applied
+    for rid in (r13, r14):
+        assert a.post(f"/reports/{rid}/validate").status_code == 409
+    assert a.results(r14)[UID]["weekly_change"] == -5500.0
+    assert a.results(r14)[UID]["personal_adjustment"] == 165.0
+    # the user's week list still has exactly one entry per report, newest first
+    uid = a.results(r15)[UID]["user_id"]
+    weeks = a.get(f"/users/{uid}/weeks").json()["weeks"]
+    assert [(w["previous_report_total"], w["current_report_total"], w["weekly_change"]) for w in weeks] == [
+        (-876980.0, -894980.0, -18000.0),
+        (-871480.0, -876980.0, -5500.0),
+        (0.0, -871480.0, -871480.0),
+    ]
+
+
+def test_reference_pdfs_recovery_week_is_a_deduction(a):
+    # PDF 16 recovers: -894,980 -> -880,000 = a 14,980 win -> -3% = -449.40, carried (not payable)
+    (_, _), (_, _), (_, w15) = _three_weeks(a)
+    _, res = a.run_week([(UID, -880000)], "week16.pdf")
+    w16 = res[UID]
+    assert (w16["previous_report_total"], w16["current_report_total"]) == (-894980.0, -880000.0)
+    assert w16["weekly_change"] == 14980.0 and w16["bonus_basis"] == 14980.0
+    assert w16["personal_adjustment"] == -449.4
+    assert (w16["payable_bonus"], w16["carry_forward_balance"]) == (0.0, -449.4)
+
+    # PDF 17 loses 10,000 more: +300, offset against the -449.40 carried -> still -149.40
+    _, res = a.run_week([(UID, -890000)], "week17.pdf")
+    w17 = res[UID]
+    assert (w17["weekly_change"], w17["personal_adjustment"], w17["previous_balance"]) == (-10000.0, 300.0, -449.4)
+    assert (w17["final_balance"], w17["payable_bonus"], w17["carry_forward_balance"]) == (-149.4, 0.0, -149.4)
+
+    # PDF 18 unchanged: zero difference, zero bonus, balance carried untouched
+    _, res = a.run_week([(UID, -890000)], "week18.pdf")
+    w18 = res[UID]
+    assert (w18["weekly_change"], w18["personal_adjustment"], w18["carry_forward_balance"]) == (0.0, 0.0, -149.4)
+
+
+def test_win_into_positive_territory_uses_only_the_weekly_difference(a):
+    # cumulative +20,000 -> +25,000: a 5,000 win -> -150 (not 3% of 25,000 = 750)
+    a.run_week([(UID, 20000)], "w1.pdf")
+    _, res = a.run_week([(UID, 25000)], "w2.pdf")
+    s = res[UID]
+    assert (s["weekly_change"], s["personal_adjustment"]) == (5000.0, -150.0)
+    assert (s["payable_bonus"], s["carry_forward_balance"]) == (0.0, -150.0 - 600.0)

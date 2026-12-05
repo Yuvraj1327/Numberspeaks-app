@@ -193,4 +193,29 @@ void main() {
     expect(legacy.weeklyChange, isNull);
     expect(legacy.previousReportTotal, isNull);
   });
+
+  test('BonusResult carries the reference weekly loss/recovery figures (05BASU999)', () {
+    // (previous, current, weekly difference, personal adjustment)
+    const weeks = [
+      (-871480, -876980, -5500, 165),
+      (-876980, -894980, -18000, 540),
+      (-894980, -880000, 14980, -449.4), // recovery: a win is deducted
+    ];
+    for (final (prev, cur, change, bonus) in weeks) {
+      final r = BonusResult.fromJson(_row(overrides: {
+        'previous_report_total': prev,
+        'current_report_total': cur,
+        'weekly_change': change,
+        'bonus_basis': change,
+        'personal_adjustment': bonus,
+      }));
+      expect(r.previousReportTotal, prev.toDouble());
+      expect(r.currentReportTotal, cur.toDouble());
+      expect(r.weeklyChange, change.toDouble());
+      expect(r.weeklyChange, r.currentReportTotal! - r.previousReportTotal!);
+      expect(r.personalAdjustment, bonus.toDouble());
+      // the bonus is 3% of the weekly difference, never of the lifetime total
+      expect(r.personalAdjustment!.abs(), closeTo(r.weeklyChange!.abs() * 0.03, 0.001));
+    }
+  });
 }

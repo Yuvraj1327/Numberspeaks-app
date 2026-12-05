@@ -8,12 +8,14 @@ import 'app_logo.dart';
 class ScreenHeader extends StatelessWidget {
   final String eyebrow;
   final String title;
+  final IconData? icon;
   final Widget? trailing;
 
   const ScreenHeader({
     super.key,
     required this.eyebrow,
     required this.title,
+    this.icon,
     this.trailing,
   });
 
@@ -22,26 +24,32 @@ class ScreenHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
+        if (icon != null) ...[
+          Icon(icon, size: 30, color: AppTheme.blue),
+          const SizedBox(width: AppSpacing.sm + 4),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 eyebrow,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
                   color: AppTheme.textMuted,
                 ),
               ),
-              const SizedBox(height: 2),
               Text(
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 26,
+                      height: 1.15,
+                      fontWeight: FontWeight.w800,
                       color: AppTheme.textStrong,
                     ),
               ),
@@ -49,7 +57,7 @@ class ScreenHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.md),
-        trailing ?? const AppLogo(size: 46),
+        trailing ?? const AppLogo(size: 48),
       ],
     );
   }
@@ -66,8 +74,8 @@ class SectionTitle extends StatelessWidget {
     return Text(
       text,
       style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
+            fontSize: 19,
+            fontWeight: FontWeight.w800,
             color: AppTheme.textStrong,
           ),
     );

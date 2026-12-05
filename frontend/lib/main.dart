@@ -9,6 +9,7 @@ import 'core/app_theme.dart';
 import 'repositories/auth_repository.dart';
 import 'repositories/report_repository.dart';
 import 'routing/app_router.dart';
+import 'routing/app_routes.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
 import 'services/auth_service.dart';
@@ -43,48 +44,71 @@ Future<void> main() async {
   runApp(const NumberspeaksApp());
 }
 
-class NumberspeaksApp extends StatelessWidget {
+class NumberspeaksApp extends StatefulWidget {
   const NumberspeaksApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final apiClient = ApiClient();
+  State<NumberspeaksApp> createState() => _NumberspeaksAppState();
+}
 
+class _NumberspeaksAppState extends State<NumberspeaksApp> {
+  // Created once — a rebuild of this widget must never swap the client that
+  // the repositories (and the auth interceptor) were wired to.
+  final ApiClient _apiClient = ApiClient();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldMessengerState> _messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+  /// The session ended on its own (refresh token rejected or revoked): the
+  /// admin is on some pushed screen, not on the auth gate, so send them to
+  /// Login explicitly and say why.
+  void _onSessionLost() {
+    _navigatorKey.currentState?.pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+    _messengerKey.currentState
+      ?..clearSnackBars()
+      ..showSnackBar(const SnackBar(content: Text('Your session has expired. Please log in again.')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        Provider<ApiClient>.value(value: apiClient),
+        Provider<ApiClient>.value(value: _apiClient),
         ChangeNotifierProvider<AuthRepository>(
           create: (_) => AuthRepository(
             authService: AuthService(),
-            apiClient: apiClient,
-          ),
+            apiClient: _apiClient,
+          )..onSessionLost = _onSessionLost,
         ),
         ChangeNotifierProvider<ReportRepository>(
           create: (_) => ReportRepository(
-            reportsApi: ReportsApiService(apiClient),
-            bonusApi: BonusApiService(apiClient),
-            referralsApi: ReferralsApiService(apiClient),
-            usersApi: UsersApiService(apiClient),
-            settingsApi: SettingsApiService(apiClient),
-            whatsappApi: WhatsAppApiService(apiClient),
+            reportsApi: ReportsApiService(_apiClient),
+            bonusApi: BonusApiService(_apiClient),
+            referralsApi: ReferralsApiService(_apiClient),
+            usersApi: UsersApiService(_apiClient),
+            settingsApi: SettingsApiService(_apiClient),
+            whatsappApi: WhatsAppApiService(_apiClient),
           ),
         ),
       ],
       child: MaterialApp(
         title: 'Numberspeaks',
         debugShowCheckedModeBanner: false,
+        navigatorKey: _navigatorKey,
+        scaffoldMessengerKey: _messengerKey,
         theme: AppTheme.light,
         onGenerateRoute: AppRouter.onGenerateRoute,
-        home: const _AuthGate(),
+        home: const AuthGate(),
       ),
     );
   }
 }
 
-/// Sends the user to the Dashboard if already logged in (an existing
-/// Supabase session), otherwise to the Login screen.
-class _AuthGate extends StatelessWidget {
-  const _AuthGate();
+/// Decides the first screen: a loading screen while the saved session is
+/// being restored and validated, then the Dashboard (valid session) or
+/// Login (none / genuinely expired). Nothing authenticated is built — and so
+/// no API call is made — until that check has finished.
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +117,29 @@ class _AuthGate extends StatelessWidget {
     }
 
     final auth = context.watch<AuthRepository>();
+    if (auth.isInitializing) return const AuthLoadingScreen();
     return auth.isLoggedIn ? const MainShell() : const LoginScreen();
+  }
+}
+
+/// Shown while the saved session is restored / refreshed on launch.
+class AuthLoadingScreen extends StatelessWidget {
+  const AuthLoadingScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(key: Key('auth-loading')),
+            SizedBox(height: AppSpacing.md),
+            Text('Signing you in…'),
+          ],
+        ),
+      ),
+    );
   }
 }
 

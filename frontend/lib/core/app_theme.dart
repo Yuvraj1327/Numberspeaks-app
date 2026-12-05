@@ -13,20 +13,22 @@ class AppTheme {
   // --- Brand palette (from the logo) ---------------------------------
   static const Color navy = Color(0xFF0A1B33); // logo background
   static const Color navySoft = Color(0xFF14294B); // secondary dark surface
-  static const Color blue = Color(0xFF2F6FEA); // the "N" glyph / primary actions
+  static const Color blue = Color(0xFF1A62E8); // the "N" glyph / primary actions
   static const Color cyan = Color(0xFF2FC4DE); // chart accent / active states
   static const Color teal = Color(0xFF14B893); // chart accent / positive values
 
   // --- Semantic tokens used throughout the app ------------------------
   static const Color primary = blue;
   static const Color primaryDark = navy;
-  static const Color success = teal;
-  static const Color danger = Color(0xFFD64545);
+  static const Color success = Color(0xFF12A36B);
+  static const Color danger = Color(0xFFE0393E);
   static const Color warning = Color(0xFFC98A1D);
-  static const Color surfaceMuted = Color(0xFFEEF2FA); // faint navy-tinted neutral
-  static const Color background = Color(0xFFF5F7FC); // off-white page background
+  static const Color surfaceMuted = Color(0xFFEEF3FC); // faint navy-tinted neutral
+  static const Color background = Color(0xFFF3F7FE); // off-white page background
+  static const Color blueDeep = Color(0xFF0B47C4); // gradient end of primary buttons
+  static const Color blueTint = Color(0xFFEAF1FF); // pale blue chips / selected states
   static const Color textMuted = Color(0xFF64708A); // secondary labels
-  static const Color hairline = Color(0xFFE3E8F2); // card borders / dividers
+  static const Color hairline = Color(0xFFE2E9F6); // card borders / dividers
 
   // A near-black rather than pure-black text color reads as more "premium
   // fintech" than default Material black87, and is used as the default
@@ -117,7 +119,7 @@ class AppTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: blue,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(54),
+          minimumSize: const Size.fromHeight(52),
           elevation: 0,
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           shape: RoundedRectangleBorder(
@@ -127,8 +129,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(52),
-          side: const BorderSide(color: hairline, width: 1.4),
+          minimumSize: const Size.fromHeight(48),
+          side: BorderSide(color: blue.withValues(alpha: 0.45), width: 1.2),
           foregroundColor: blue,
           backgroundColor: Colors.white,
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
@@ -165,12 +167,12 @@ class AppTheme {
       cardTheme: CardThemeData(
         // Soft, wide, low-opacity shadow + hairline border: reads as a
         // clean floating card on the off-white page.
-        elevation: 0,
-        shadowColor: navy.withValues(alpha: 0.06),
+        elevation: 2,
+        shadowColor: navy.withValues(alpha: 0.08),
         color: Colors.white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: hairline),
         ),
         margin: EdgeInsets.zero,

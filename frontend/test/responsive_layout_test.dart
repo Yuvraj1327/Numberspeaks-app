@@ -272,6 +272,9 @@ void main() {
           tester,
           const Navigator(onGenerateRoute: _resultsRoute),
           () async {
+            // The number lives in the card's expanded details.
+            await tester.tap(find.text('Details').first);
+            await tester.pumpAndSettle();
             await tester.ensureVisible(find.byTooltip('Edit number').first);
             await tester.tap(find.byTooltip('Edit number').first);
           },

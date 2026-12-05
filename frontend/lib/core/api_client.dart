@@ -4,6 +4,13 @@ import 'package:http_parser/http_parser.dart';
 import 'api_exception.dart';
 import 'app_config.dart';
 
+/// Supplies an access token that is valid right now (refreshing it when it
+/// has expired), or null when nobody is logged in. [rejectedToken] is the
+/// token the backend just refused with a 401. Throws [ApiException]
+/// (`unauthorized` = the session is genuinely over, `network` = could not
+/// check right now).
+typedef AccessTokenProvider = Future<String?> Function({String? rejectedToken});
+
 /// Thin wrapper around Dio that talks to the Numberspeaks FastAPI backend.
 ///
 /// Every method here maps whatever Dio/the server returns into a single
@@ -22,6 +29,92 @@ class ApiClient {
             );
 
   final Dio _dio;
+
+  AccessTokenProvider? _tokenProvider;
+  void Function()? _onSessionExpired;
+  bool _interceptorInstalled = false;
+
+  /// Marks a request the backend already refused once, so a second 401 is
+  /// final instead of looping.
+  static const _retriedKey = 'numberspeaks_auth_retried';
+  static const _sentTokenKey = 'numberspeaks_auth_sent_token';
+
+  /// Wires authentication so the LATEST valid token is attached to every
+  /// request, instead of one token copied into the headers at login time
+  /// (which silently goes stale when Supabase rotates/expires it):
+  ///
+  ///  * before each request, [provider] is asked for a currently valid token
+  ///    (it refreshes an expired one first, sharing a single refresh between
+  ///    concurrent requests);
+  ///  * if the backend still answers 401, the token is refreshed once and the
+  ///    request is replayed once;
+  ///  * only if that fails too — the refresh token is rejected, or the fresh
+  ///    token is refused — [onSessionExpired] fires so the app can send the
+  ///    user to Login. Network failures never trigger it.
+  void configureAuth({required AccessTokenProvider provider, void Function()? onSessionExpired}) {
+    _tokenProvider = provider;
+    _onSessionExpired = onSessionExpired;
+    if (_interceptorInstalled) return;
+    _interceptorInstalled = true;
+    _dio.interceptors.add(
+      InterceptorsWrapper(onRequest: _attachToken, onError: _retryOnceAfter401),
+    );
+  }
+
+  Future<void> _attachToken(RequestOptions options, RequestInterceptorHandler handler) async {
+    final provider = _tokenProvider;
+    // A replay already carries the token we just refreshed for it.
+    if (provider == null || options.extra[_retriedKey] == true) return handler.next(options);
+    try {
+      final token = await provider();
+      if (token == null) {
+        options.headers.remove('Authorization');
+      } else {
+        options.headers['Authorization'] = 'Bearer $token';
+        options.extra[_sentTokenKey] = token;
+      }
+      handler.next(options);
+    } on ApiException catch (e) {
+      if (e.kind == ApiErrorKind.unauthorized) _onSessionExpired?.call();
+      handler.reject(DioException(requestOptions: options, error: e, type: DioExceptionType.unknown));
+    }
+  }
+
+  Future<void> _retryOnceAfter401(DioException error, ErrorInterceptorHandler handler) async {
+    final provider = _tokenProvider;
+    final request = error.requestOptions;
+    final sentToken = request.extra[_sentTokenKey] as String?;
+    if (provider == null || error.response?.statusCode != 401 || sentToken == null) {
+      return handler.next(error);
+    }
+    if (request.extra[_retriedKey] == true) {
+      // A freshly refreshed token was refused as well: the session is
+      // genuinely invalid (revoked / user removed), not merely stale.
+      _onSessionExpired?.call();
+      return handler.next(error);
+    }
+
+    try {
+      final fresh = await provider(rejectedToken: sentToken);
+      if (fresh == null) return handler.next(error);
+
+      final data = request.data;
+      final retry = request.copyWith(
+        // A FormData body can only be streamed once — send a copy.
+        data: data is FormData ? data.clone() : data,
+        headers: {...request.headers, 'Authorization': 'Bearer $fresh'},
+        extra: {...request.extra, _retriedKey: true, _sentTokenKey: fresh},
+      );
+      handler.resolve(await _dio.fetch<dynamic>(retry));
+    } on DioException catch (e) {
+      handler.next(e);
+    } on ApiException catch (e) {
+      if (e.kind == ApiErrorKind.unauthorized) _onSessionExpired?.call();
+      handler.next(e.kind == ApiErrorKind.unauthorized
+          ? error
+          : DioException(requestOptions: request, error: e, type: DioExceptionType.unknown));
+    }
+  }
 
   /// Bearer token of the logged-in admin, set by AuthRepository. The backend
   /// verifies it with Supabase on every request and derives *whose data this
@@ -160,6 +253,11 @@ class ApiClient {
   }
 
   ApiException _mapError(DioException e) {
+    // Raised by our own auth interceptor (e.g. the token could not be
+    // refreshed because the device is offline).
+    final inner = e.error;
+    if (inner is ApiException) return inner;
+
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:

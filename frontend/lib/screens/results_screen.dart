@@ -21,6 +21,7 @@ import '../widgets/grid_table.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/screen_header.dart';
 import '../widgets/status_pill.dart';
+import '../widgets/ui_kit.dart';
 import '../widgets/figures.dart';
 import '../widgets/user_whatsapp_button.dart';
 import '../widgets/whatsapp_bulk_dialog.dart';
@@ -83,9 +84,12 @@ class ResultsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Bonus Results')),
-      body: _ResultsBody(reportId: reportId),
+    return PageBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Bonus Results'), backgroundColor: Colors.transparent),
+        body: _ResultsBody(reportId: reportId),
+      ),
     );
   }
 }
@@ -93,7 +97,8 @@ class ResultsScreen extends StatelessWidget {
 const _tabHeader = Padding(
   padding: EdgeInsets.fromLTRB(
       AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.sm),
-  child: ScreenHeader(eyebrow: 'Bonus calculation', title: 'Results'),
+  child: ScreenHeader(
+      eyebrow: 'Bonus calculation', title: 'Results', icon: Icons.bar_chart_rounded),
 );
 
 /// Results tab (inside [MainShell]): a picker over this admin's report
@@ -238,8 +243,7 @@ class _ReportPicker extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, AppSpacing.md, AppSpacing.md, 0),
+      padding: EdgeInsets.zero,
       child: PopupMenuButton<String>(
         tooltip: 'Report history',
         onSelected: onSelected,
@@ -281,6 +285,12 @@ class _ReportPicker extends StatelessWidget {
             color: Colors.white,
             border: Border.all(color: AppTheme.hairline),
             borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(
+                  color: AppTheme.navy.withValues(alpha: 0.05),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4)),
+            ],
           ),
           child: Row(
             children: [
@@ -368,6 +378,8 @@ class _ResultsBodyState extends State<_ResultsBody> {
   _SortOption _sort = _SortOption.payableHighLow;
   _FilterOption _filter = _FilterOption.all;
   final Set<String> _selected = {};
+  // Cards (by bonus result id) the admin has expanded; collapsed by default.
+  final Set<String> _expanded = {};
   // Only the newest load may update the screen: a slower, older response
   // (e.g. a quiet refresh overtaken by a manual reload) must not overwrite it.
   int _loadId = 0;
@@ -671,15 +683,19 @@ class _ResultsBodyState extends State<_ResultsBody> {
         children: [
           Expanded(
             child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Search by User ID / Name or number',
-                prefixIcon: Icon(Icons.search),
+              decoration: InputDecoration(
+                // Shorter on narrow phones so the hint is never cut off.
+                hintText: MediaQuery.sizeOf(context).width < 400
+                    ? 'Search ID / Name / Number'
+                    : 'Search by User ID / Name / Number',
+                hintStyle: const TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+                prefixIcon: const Icon(Icons.search),
                 isDense: true,
               ),
               onChanged: (value) => setState(() => _query = value),
             ),
           ),
-          const SizedBox(width: AppSpacing.xs),
+          const SizedBox(width: AppSpacing.sm),
           Tooltip(
             message: _optionsOpen ? 'Hide options' : 'Show options',
             child: Material(
@@ -687,21 +703,21 @@ class _ResultsBodyState extends State<_ResultsBody> {
                   ? AppTheme.blue.withValues(alpha: 0.12)
                   : Colors.white,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
                 side: BorderSide(color: AppTheme.hairline),
               ),
               child: InkWell(
                 key: const Key('results-options-toggle'),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
                 onTap: () => setState(() => _optionsOpen = !_optionsOpen),
                 child: SizedBox(
-                  width: 48,
-                  height: 48,
+                  width: 52,
+                  height: 52,
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
                       Icon(
-                        _optionsOpen ? Icons.expand_less : Icons.tune,
+                        Icons.tune,
                         color: AppTheme.blue,
                       ),
                       if (active && !_optionsOpen)
@@ -737,27 +753,77 @@ class _ResultsBodyState extends State<_ResultsBody> {
       alignment: Alignment.topCenter,
       child: !_optionsOpen
           ? const SizedBox(width: double.infinity)
-          : ConstrainedBox(
-              key: const Key('results-options-panel'),
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (widget.reportPicker != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                        child: widget.reportPicker!,
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _controlsHeader(),
+                  ConstrainedBox(
+                    key: const Key('results-options-panel'),
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (widget.reportPicker != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: AppSpacing.sm),
+                              child: widget.reportPicker!,
+                            ),
+                          _SummaryStrip(results: _results),
+                          _toolbar(calculated),
+                          if (calculated) _bulkBar(),
+                          const SizedBox(height: AppSpacing.xs),
+                          _filterChips(),
+                        ],
                       ),
-                    _SummaryStrip(results: _results),
-                    _toolbar(calculated),
-                    if (calculated) _bulkBar(),
-                    _filterChips(),
-                    const SizedBox(height: AppSpacing.sm),
-                  ],
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
+    );
+  }
+
+  /// The blue "Report Controls & Filters" bar; tapping it collapses the panel.
+  Widget _controlsHeader() {
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [AppTheme.blue, AppTheme.blueDeep]),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+                color: AppTheme.blue.withValues(alpha: 0.25),
+                blurRadius: 12,
+                offset: const Offset(0, 4)),
+          ],
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => setState(() => _optionsOpen = false),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 13),
+            child: Row(
+              children: [
+                Icon(Icons.tune, color: Colors.white, size: 20),
+                SizedBox(width: AppSpacing.sm + 2),
+                Expanded(
+                  child: Text(
+                    'Report Controls & Filters',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -766,7 +832,6 @@ class _ResultsBodyState extends State<_ResultsBody> {
       height: 40,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         itemCount: _FilterOption.values.length,
         separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.xs),
         itemBuilder: (context, index) {
@@ -776,9 +841,11 @@ class _ResultsBodyState extends State<_ResultsBody> {
             label: Text(option.label),
             selected: selected,
             onSelected: (_) => setState(() => _filter = option),
-            selectedColor: AppTheme.primary.withValues(alpha: 0.16),
+            showCheckmark: false,
+            selectedColor: AppTheme.blueTint,
+            side: BorderSide(color: selected ? AppTheme.blue : AppTheme.hairline),
             labelStyle: TextStyle(
-              color: selected ? AppTheme.primary : Colors.black87,
+              color: selected ? AppTheme.blue : AppTheme.textStrong,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             ),
           );
@@ -787,59 +854,59 @@ class _ResultsBodyState extends State<_ResultsBody> {
     );
   }
 
-  /// Sort / Referral / Recalculate as one tidy row of equal-height buttons.
+  /// Sort / Referral / Recalculate as one row of equal pill buttons.
   Widget _toolbar(bool calculated) {
     final style = OutlinedButton.styleFrom(
-      minimumSize: const Size(0, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      visualDensity: VisualDensity.compact,
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     );
+    Widget label(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
-      child: Wrap(
-        spacing: AppSpacing.xs,
-        runSpacing: AppSpacing.xs,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      padding: const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.sm),
+      child: Row(
         children: [
-          PopupMenuButton<_SortOption>(
-            tooltip: 'Sort',
-            initialValue: _sort,
-            onSelected: (value) => setState(() => _sort = value),
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                  value: _SortOption.nameAsc, child: Text('Name (A-Z)')),
-              PopupMenuItem(
-                  value: _SortOption.nameDesc, child: Text('Name (Z-A)')),
-              PopupMenuItem(
-                  value: _SortOption.payableHighLow,
-                  child: Text('Payable (high-low)')),
-              PopupMenuItem(
-                  value: _SortOption.payableLowHigh,
-                  child: Text('Payable (low-high)')),
-            ],
-            child: IgnorePointer(
-              child: OutlinedButton.icon(
-                style: style,
-                onPressed: () {},
-                icon: const Icon(Icons.sort, size: 18),
-                label: const Text('Sort'),
+          Expanded(
+            child: PopupMenuButton<_SortOption>(
+              tooltip: 'Sort',
+              initialValue: _sort,
+              onSelected: (value) => setState(() => _sort = value),
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: _SortOption.nameAsc, child: Text('Name (A-Z)')),
+                PopupMenuItem(value: _SortOption.nameDesc, child: Text('Name (Z-A)')),
+                PopupMenuItem(value: _SortOption.payableHighLow, child: Text('Payable (high-low)')),
+                PopupMenuItem(value: _SortOption.payableLowHigh, child: Text('Payable (low-high)')),
+              ],
+              child: IgnorePointer(
+                child: OutlinedButton.icon(
+                  style: style,
+                  onPressed: () {},
+                  icon: const Icon(Icons.sort, size: 18),
+                  label: label('Sort'),
+                ),
               ),
             ),
           ),
-          OutlinedButton.icon(
-            style: style,
-            onPressed: _openReferrals,
-            icon: const Icon(Icons.group_add_outlined, size: 18),
-            label: const Text('Referral'),
-          ),
-          if (calculated)
-            OutlinedButton.icon(
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: OutlinedButton.icon(
               style: style,
-              onPressed: _recalculate,
-              icon: const Icon(Icons.calculate_outlined, size: 18),
-              label: const Text('Recalculate'),
+              onPressed: _openReferrals,
+              icon: const Icon(Icons.group_add_outlined, size: 18),
+              label: label('Referral'),
             ),
+          ),
+          if (calculated) ...[
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: style,
+                onPressed: _recalculate,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: label('Recalculate'),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -848,42 +915,45 @@ class _ResultsBodyState extends State<_ResultsBody> {
   Widget _bulkBar() {
     final selected = _selectedResults.length;
     final eligible = _allEligible.length;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md, 0, AppSpacing.md, AppSpacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: selected == 0 ? null : () => _bulkSend(all: false),
-                  icon: const Icon(Icons.checklist, size: 18),
-                  label: Text('Send Selected ($selected)',
-                      overflow: TextOverflow.ellipsis),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
+                onPressed: selected == 0 ? null : () => _bulkSend(all: false),
+                icon: const Icon(Icons.checklist, size: 18),
+                label: Text('Send Selected ($selected)', maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: eligible == 0 ? null : () => _bulkSend(all: true),
-                  icon: const Icon(Icons.send_and_archive_outlined, size: 18),
-                  label: Text('Send All Eligible ($eligible)',
-                      overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ],
-          ),
-          if (_selected.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                  onPressed: () => setState(_selected.clear),
-                  child: const Text('Clear selection')),
             ),
-        ],
-      ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: eligible == 0 ? null : () => _bulkSend(all: true),
+                icon: const Icon(Icons.send_rounded, size: 18),
+                label: Text('Send All Eligible ($eligible)', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+          ],
+        ),
+        if (_selected.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+                onPressed: () => setState(_selected.clear), child: const Text('Clear selection')),
+          ),
+      ],
     );
   }
 
@@ -1075,161 +1145,228 @@ class _ResultsBodyState extends State<_ResultsBody> {
   /// read, so each user is shown as a card instead (same cells, same actions).
   static const _tableMinWidth = 760.0;
 
+  void _toggleExpanded(BonusResult r) => setState(() {
+        if (!_expanded.remove(r.bonusResultId)) _expanded.add(r.bonusResultId);
+      });
+
+  /// A user card. Collapsed it shows only what matters at a glance (user,
+  /// payable, week, this week's win/loss, personal bonus, WhatsApp); tapping
+  /// the card or its Details button expands the full calculation.
   Widget _resultCard(BonusResult r) {
     final cells = _cells(r);
+    final expanded = _expanded.contains(r.bonusResultId);
     // Column order: 0 name, 1 week, 2 previous total, 3 current total, 4 this week's
     // win/loss, 5 bonus basis, 6 personal, 7 referral, 8 previous balance,
     // 9 final payable, 10 number, 11 WhatsApp, 12 edit.
-    Widget tile(String label, double? value, Widget figure) {
-      final tint = value == null ? Colors.black38 : Figure.signColor(value);
+    Widget tile(String label, double? value, Widget figure, {IconData? icon}) {
+      final tint = value == null || value == 0 ? AppTheme.textMuted : Figure.signColor(value);
       return Expanded(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: tint.withValues(alpha: 0.07),
-            borderRadius: BorderRadius.circular(10),
+            color: tint.withValues(alpha: value == null || value == 0 ? 0.08 : 0.10),
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                label.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                  color: AppTheme.textMuted,
-                ),
+              Row(
+                children: [
+                  if (icon != null) ...[Icon(icon, size: 15, color: tint), const SizedBox(width: 4)],
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.textStrong,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 3),
               FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: figure),
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: DefaultTextStyle.merge(
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800), child: figure),
+              ),
             ],
           ),
         ),
       );
     }
 
+    final change = r.weeklyChange;
+    final changeLabel = change == null
+        ? 'Win / Loss'
+        : (change < 0 ? 'Loss This Week' : (change > 0 ? 'Win This Week' : 'No Change'));
+    final changeIcon = change == null || change == 0
+        ? Icons.remove
+        : (change < 0 ? Icons.trending_down : Icons.trending_up);
+
     final carry = r.carryForwardBalance ?? 0;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _openDetail(r),
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AppCard(
+      onTap: () => _toggleExpanded(r),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // --- Always visible ------------------------------------------
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 3, child: cells[0]),
-                  const SizedBox(width: AppSpacing.sm),
-                  Flexible(
-                    flex: 2,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.topRight,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    cells[0],
+                    const SizedBox(height: 2),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 2),
+                      child: Row(
                         children: [
-                          const Text(
-                            'PAYABLE',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3,
-                              color: AppTheme.textMuted,
+                          const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.textMuted),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: DefaultTextStyle.merge(
+                              style: const TextStyle(
+                                  color: AppTheme.textStrong, fontWeight: FontWeight.w500, fontSize: 12.5),
+                              child: cells[1],
                             ),
                           ),
-                          if (r.isCalculated)
-                            Figure.payable(r.payable, size: 18)
-                          else
-                            cells[9],
-                          if (carry < 0)
-                            Text(
-                              'carry ${Formatters.signed(carry)}',
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.danger,
-                                  fontWeight: FontWeight.w600),
-                            ),
                         ],
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: AppSpacing.xs),
-              cells[1],
-              const SizedBox(height: AppSpacing.sm),
-              Row(children: [
-                tile('Previous total', r.previousReportTotal, cells[2]),
-                const SizedBox(width: AppSpacing.xs),
-                tile('Current total', r.currentReportTotal ?? r.profitLoss, cells[3]),
-              ]),
-              const SizedBox(height: AppSpacing.xs),
-              _weeklyHighlight(r),
-              const SizedBox(height: AppSpacing.xs),
-              Row(children: [
-                tile('Bonus basis', r.bonusBasis, cells[5]),
-                const SizedBox(width: AppSpacing.xs),
-                tile('Previous balance', r.previousBalance, cells[8]),
-              ]),
-              const SizedBox(height: AppSpacing.xs),
-              Row(children: [
-                tile('Personal bonus', r.personalAdjustment, cells[6]),
-                const SizedBox(width: AppSpacing.xs),
-                tile('Referral bonus', r.referralAdjustment, cells[7]),
-              ]),
-              if (r.hasSheetBonus) ...[
-                const SizedBox(height: AppSpacing.sm),
-                BonusSheetPanel(result: r, onEditLr: r.hasLrLedger ? () => _editLr(r) : null),
-              ],
-              const Divider(height: AppSpacing.lg),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.xs,
-                children: [cells[10], cells[11], cells[12]],
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                flex: 2,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.topRight,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: (r.isCalculated && r.payable > 0 ? AppTheme.success : AppTheme.textMuted)
+                          .withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'Payable',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: r.isCalculated && r.payable > 0
+                                ? AppTheme.success
+                                : AppTheme.textMuted,
+                          ),
+                        ),
+                        if (r.isCalculated)
+                          Figure.payable(r.payable, size: 19)
+                        else
+                          cells[9],
+                        if (carry < 0)
+                          Text(
+                            'carry ${Formatters.signed(carry)}',
+                            style: const TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.danger,
+                                fontWeight: FontWeight.w600),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
+          const SizedBox(height: AppSpacing.sm + 2),
+          Row(children: [
+            tile(changeLabel, change, cells[4], icon: changeIcon),
+            const SizedBox(width: AppSpacing.sm),
+            tile('Personal Bonus', r.personalAdjustment, cells[6]),
+          ]),
 
-  /// The week's actual win/loss, full width and tinted so it stands out on a phone.
-  Widget _weeklyHighlight(BonusResult r) {
-    final change = r.weeklyChange;
-    final tint = change == null ? Colors.black38 : Figure.signColor(change);
-    final caption = change == null
-        ? ''
-        : (change < 0 ? 'LOSS THIS WEEK' : (change > 0 ? 'WIN THIS WEEK' : 'NO CHANGE THIS WEEK'));
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: tint.withValues(alpha: 0.5)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              change == null ? "THIS WEEK'S WIN / LOSS" : caption,
-              style: TextStyle(
-                  fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: tint),
-            ),
+          // --- Full calculation, shown when expanded --------------------
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: !expanded
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    key: Key('result-details-${r.bonusResultId}'),
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(children: [
+                          tile('Previous Total', r.previousReportTotal, cells[2]),
+                          const SizedBox(width: AppSpacing.sm),
+                          tile('Current Total', r.currentReportTotal ?? r.profitLoss, cells[3]),
+                        ]),
+                        const SizedBox(height: AppSpacing.sm),
+                        Row(children: [
+                          tile('Bonus Basis', r.bonusBasis, cells[5]),
+                          const SizedBox(width: AppSpacing.sm),
+                          tile('Previous Balance', r.previousBalance, cells[8]),
+                        ]),
+                        const SizedBox(height: AppSpacing.sm),
+                        Row(children: [
+                          tile('Referral Bonus', r.referralAdjustment, cells[7]),
+                          const SizedBox(width: AppSpacing.sm),
+                          const Spacer(),
+                        ]),
+                        if (r.hasSheetBonus) ...[
+                          const SizedBox(height: AppSpacing.sm + 2),
+                          BonusSheetPanel(result: r, onEditLr: r.hasLrLedger ? () => _editLr(r) : null),
+                        ],
+                        const Divider(height: AppSpacing.lg),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.xs,
+                          children: [cells[10], cells[12]],
+                        ),
+                      ],
+                    ),
+                  ),
           ),
-          Figure.signedBig(change),
+
+          // --- Expand / collapse + WhatsApp ----------------------------
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              TextButton.icon(
+                key: Key('result-toggle-${r.bonusResultId}'),
+                onPressed: () => _toggleExpanded(r),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 36),
+                ),
+                icon: AnimatedRotation(
+                  turns: expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 240),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
+                ),
+                label: Text(expanded ? 'Collapse' : 'Details'),
+              ),
+              cells[11],
+            ],
+          ),
         ],
       ),
     );
@@ -1246,7 +1383,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
         Text(
           r.userName,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w800),
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
         if (r.clientId != null && r.clientId!.isNotEmpty)
           Text(
@@ -1258,7 +1395,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
           Text(
             'Level ${r.level}',
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+            style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
           ),
         if (r.hasReferrer)
           Text(
@@ -1455,13 +1592,10 @@ class _SummaryStrip extends StatelessWidget {
         color: carried > 0 ? AppTheme.danger : null,
       ),
     ];
-    final padding = Responsive.pagePadding(context);
-
     // Phones: a 2 x 2 grid (everything visible, nothing to swipe); wider
     // screens: one row of four equal cards.
     return Padding(
-      padding:
-          EdgeInsets.fromLTRB(padding, AppSpacing.md, padding, AppSpacing.sm),
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
       child: LayoutBuilder(builder: (context, constraints) {
         final columns = constraints.maxWidth < 600 ? 2 : 4;
         const gap = AppSpacing.sm;
@@ -1496,7 +1630,11 @@ class _SummaryChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: AppTheme.hairline),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+              color: AppTheme.navy.withValues(alpha: 0.05), blurRadius: 12, offset: const Offset(0, 4)),
+        ],
       ),
       child: Row(
         children: [

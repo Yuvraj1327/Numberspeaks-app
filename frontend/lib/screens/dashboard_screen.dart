@@ -16,7 +16,10 @@ import '../widgets/app_logo.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
+import '../widgets/dashboard_banner.dart';
+import '../widgets/screen_header.dart';
 import '../widgets/status_pill.dart';
+import '../widgets/ui_kit.dart';
 import 'reports_screen.dart';
 
 /// Dashboard tab (embedded inside [MainShell] — no Scaffold/AppBar of its
@@ -31,7 +34,10 @@ import 'reports_screen.dart';
 /// "WhatsApp Queued/Sent" counts users whose message No1API accepted (queued or sent);
 /// "WhatsApp Pending" is everyone with a payable bonus who is not Sent yet.
 class DashboardTab extends StatefulWidget {
-  const DashboardTab({super.key});
+  /// Switches the shell to the Results tab (the "View Results" quick action).
+  final VoidCallback? onOpenResults;
+
+  const DashboardTab({super.key, this.onOpenResults});
 
   @override
   State<DashboardTab> createState() => _DashboardTabState();
@@ -121,12 +127,38 @@ class _DashboardTabState extends State<DashboardTab> {
     final latest = _reports.isEmpty ? null : _reports.first;
     final recent = _reports.skip(1).take(3).toList();
 
+    void openUpload() => Navigator.of(context).pushNamed(AppRoutes.upload);
+
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: Responsive.pageInsets(context),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
+          // --- Brand bar -----------------------------------------------
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Numberspeaks',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.navy,
+                      ),
+                ),
+              ),
+              _NotificationBell(
+                pending: notSent,
+                onTap: () => _showNotifications(context, notSent, latest),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+
+          // --- Greeting ------------------------------------------------
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -139,21 +171,42 @@ class _DashboardTabState extends State<DashboardTab> {
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
-                          ?.copyWith(color: AppTheme.textMuted, fontWeight: FontWeight.w400),
+                          ?.copyWith(color: AppTheme.textMuted, fontWeight: FontWeight.w500),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      _displayName(auth.userEmail),
-                      style: Theme.of(context).textTheme.headlineSmall,
-                      overflow: TextOverflow.ellipsis,
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AppSpacing.sm,
+                      runSpacing: 2,
+                      children: [
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxWidth: MediaQuery.sizeOf(context).width * 0.5),
+                          child: Text(
+                            _displayName(auth.userEmail),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(fontSize: 26, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const TintChip(label: 'Admin', color: AppTheme.blue),
+                      ],
                     ),
                   ],
                 ),
               ),
-              const AppLogo(size: 46),
+              const SizedBox(width: AppSpacing.md),
+              const AppLogo(size: 58, elevated: true),
             ],
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.md),
+
+          // --- Banner --------------------------------------------------
+          DashboardBanner(onTap: openUpload),
+          const SizedBox(height: AppSpacing.md),
 
           // --- Summary cards -------------------------------------------
           LayoutBuilder(
@@ -167,8 +220,8 @@ class _DashboardTabState extends State<DashboardTab> {
                 _SummaryTile(
                   label: 'Total Reports',
                   value: '${_reports.length}',
-                  icon: Icons.folder_copy_outlined,
-                  color: AppTheme.textMuted,
+                  icon: Icons.description_outlined,
+                  color: AppTheme.blue,
                 ),
                 _SummaryTile(
                   label: 'Users Processed',
@@ -178,20 +231,20 @@ class _DashboardTabState extends State<DashboardTab> {
                 ),
                 _SummaryTile(
                   label: 'Total Loss',
-                  value: Formatters.points(totalLoss),
+                  value: Formatters.rupees(totalLoss),
                   icon: Icons.trending_down,
                   color: AppTheme.danger,
                 ),
                 _SummaryTile(
                   label: 'Total Bonus',
-                  value: totalPayable.toStringAsFixed(2),
+                  value: Formatters.rupees(totalPayable),
                   icon: Icons.savings_outlined,
-                  color: AppTheme.teal,
+                  color: AppTheme.success,
                 ),
                 _SummaryTile(
                   label: 'WhatsApp Queued/Sent',
                   value: '$sent',
-                  icon: Icons.chat_bubble_outline,
+                  icon: Icons.chat_outlined,
                   color: AppTheme.success,
                 ),
                 _SummaryTile(
@@ -201,14 +254,14 @@ class _DashboardTabState extends State<DashboardTab> {
                   color: AppTheme.warning,
                 ),
               ];
-              final gap = Responsive.isCompact(context) ? AppSpacing.sm + 2 : AppSpacing.md;
+              final gap = Responsive.isCompact(context) ? AppSpacing.sm + 2 : AppSpacing.md - 2;
               // Fixed-ratio tiles clip on narrow screens or enlarged fonts, so
               // the tile height follows the text size instead.
               final textScaler = MediaQuery.textScalerOf(context);
               final tileHeight = 2 * _SummaryTile.padding(context) +
                   _SummaryTile.badge(context) +
-                  AppSpacing.sm +
-                  textScaler.scale(22) * 1.3 +
+                  AppSpacing.xs +
+                  textScaler.scale(_SummaryTile.valueSize) * 1.3 +
                   textScaler.scale(14) * 1.45 +
                   4;
               return GridView.count(
@@ -222,63 +275,62 @@ class _DashboardTabState extends State<DashboardTab> {
               );
             },
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: AppSpacing.lg),
 
-          Text('Quick Actions', style: Theme.of(context).textTheme.titleLarge),
+          // --- Quick actions -------------------------------------------
+          const SectionTitle('Quick Actions'),
           const SizedBox(height: AppSpacing.sm + 4),
-          _QuickUploadCard(onTap: () => Navigator.of(context).pushNamed(AppRoutes.upload)),
+          _ActionRow(
+            icon: Icons.upload_file_outlined,
+            title: 'Upload Report',
+            subtitle: 'Upload a PDF report to calculate bonuses',
+            filled: true,
+            onTap: openUpload,
+          ),
+          const SizedBox(height: AppSpacing.sm + 2),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _ActionTile(
+                    icon: Icons.group_outlined,
+                    title: 'Manage Users',
+                    subtitle: 'View and manage users',
+                    onTap: () => Navigator.of(context).pushNamed(AppRoutes.users),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm + 2),
+                Expanded(
+                  child: _ActionTile(
+                    icon: Icons.bar_chart_rounded,
+                    title: 'View Results',
+                    subtitle: 'Check calculated bonuses',
+                    color: AppTheme.success,
+                    onTap: widget.onOpenResults ?? () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: AppSpacing.md),
 
           if (latest == null)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md, vertical: AppSpacing.md + 4),
-                child: EmptyView(
-                  icon: Icons.description_outlined,
-                  message: 'No report uploaded yet.\nUpload a PDF report to get started.',
-                ),
+            const AppCard(
+              padding: EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md + 4),
+              child: EmptyView(
+                icon: Icons.description_outlined,
+                message: 'No report uploaded yet.\nUpload a PDF report to get started.',
               ),
             )
           else
             // --- Latest report + what to do next ----------------------
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Latest report',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Colors.black45)),
-                    const SizedBox(height: AppSpacing.xs),
-                    Row(
-                      children: [
-                        const Icon(Icons.description_outlined, color: AppTheme.primary),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            latest.periodStart != null ? latest.periodLabel : (latest.fileName.isNotEmpty ? latest.fileName : 'Latest report'),
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        StatusPill.forReportStatus(ReportStatus.fromString(latest.status)),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    _buildActionButton(context, latest),
-                  ],
-                ),
-              ),
-            ),
+            _LatestReportCard(report: latest),
 
           if (recent.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.md),
-            Text('Recent reports', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: AppSpacing.sm),
+            const SizedBox(height: AppSpacing.lg),
+            const SectionTitle('Recent reports'),
+            const SizedBox(height: AppSpacing.sm + 4),
             for (final report in recent) ReportCard(report: report),
           ],
           const SizedBox(height: AppSpacing.lg),
@@ -287,60 +339,267 @@ class _DashboardTabState extends State<DashboardTab> {
     );
   }
 
-  Widget _buildActionButton(BuildContext context, ReportSummary report) {
-    final action = resolveNextAction(report.status);
-    return OutlinedButton.icon(
-      onPressed: () => Navigator.of(context).pushNamed(action.route, arguments: report.reportId),
-      icon: Icon(action.icon),
-      label: Text(action.label),
+  void _showNotifications(BuildContext context, int pending, ReportSummary? latest) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Notifications', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: AppSpacing.md),
+              _NoticeRow(
+                icon: Icons.schedule_outlined,
+                color: pending > 0 ? AppTheme.warning : AppTheme.success,
+                text: pending > 0
+                    ? '$pending WhatsApp message${pending == 1 ? '' : 's'} still to send for the latest calculated report.'
+                    : 'No WhatsApp messages are waiting to be sent.',
+              ),
+              if (latest != null && !latest.isCompleted) ...[
+                const SizedBox(height: AppSpacing.sm),
+                _NoticeRow(
+                  icon: Icons.fact_check_outlined,
+                  color: AppTheme.blue,
+                  text: '${latest.title} has not been calculated yet.',
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _QuickUploadCard extends StatelessWidget {
+class _NoticeRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  const _NoticeRow({required this.icon, required this.color, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        IconBadge(icon: icon, color: color, size: 40),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 9),
+            child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NotificationBell extends StatelessWidget {
+  final int pending;
   final VoidCallback onTap;
 
-  const _QuickUploadCard({required this.onTap});
+  const _NotificationBell({required this.pending, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Notifications',
+      onPressed: onTap,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Icon(Icons.notifications_none_rounded, size: 28, color: AppTheme.navy),
+          if (pending > 0)
+            Positioned(
+              right: 1,
+              top: 0,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: AppTheme.danger,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-width quick action (Upload Report).
+class _ActionRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool filled;
+  final VoidCallback onTap;
+
+  const _ActionRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.filled = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Row(
+    return AppCard(
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              gradient: filled
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [AppTheme.blue, AppTheme.blueDeep])
+                  : null,
+              color: filled ? null : AppTheme.blue.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(icon, color: filled ? Colors.white : AppTheme.blue, size: 26),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          const Icon(Icons.arrow_forward_rounded, color: AppTheme.blue, size: 22),
+        ],
+      ),
+    );
+  }
+}
+
+/// Half-width quick action (Manage Users / View Results).
+class _ActionTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _ActionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.color = AppTheme.blue,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: AppTheme.blue.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Icon(Icons.upload_file_outlined, color: AppTheme.blue, size: 26),
-              ),
-              const SizedBox(width: AppSpacing.md),
+              IconBadge(icon: icon, color: color, size: 42),
+              const Icon(Icons.arrow_forward_rounded, color: AppTheme.blue, size: 20),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm + 2),
+          Text(title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(subtitle, style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+class _LatestReportCard extends StatelessWidget {
+  final ReportSummary report;
+
+  const _LatestReportCard({required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final action = resolveNextAction(report.status);
+    final status = ReportStatus.fromString(report.status);
+    final title = report.periodStart != null
+        ? report.periodLabel
+        : (report.fileName.isNotEmpty ? report.fileName : 'Latest report');
+    final details = [
+      if (report.userCount > 0) '${report.userCount} users',
+      if (report.isCompleted && report.totalPayable != null)
+        '${Formatters.rupees(report.totalPayable!)} payable',
+    ].join(' • ');
+
+    void open() =>
+        Navigator.of(context).pushNamed(action.route, arguments: report.reportId);
+
+    return AppCard(
+      onTap: open,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Latest Report', style: theme.textTheme.bodySmall),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              const Icon(Icons.description_outlined, color: AppTheme.blue, size: 28),
+              const SizedBox(width: AppSpacing.sm + 2),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Upload Report', style: theme.textTheme.titleMedium),
-                    const SizedBox(height: 2),
                     Text(
-                      'Upload a PDF report to calculate bonuses',
-                      style: theme.textTheme.bodySmall,
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                     ),
+                    if (details.isNotEmpty)
+                      Text(details,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
                   ],
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              const Icon(Icons.arrow_forward, color: AppTheme.blue, size: 22),
+              StatusPill.forReportStatus(status),
+              const SizedBox(width: AppSpacing.sm),
+              const Icon(Icons.arrow_forward_rounded, color: AppTheme.blue, size: 22),
             ],
           ),
-        ),
+          if (!report.isCompleted) ...[
+            const SizedBox(height: AppSpacing.md),
+            OutlinedButton.icon(
+              onPressed: open,
+              icon: Icon(action.icon),
+              label: Text(action.label),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -360,52 +619,57 @@ class _SummaryTile extends StatelessWidget {
     required this.color,
   });
 
+  static const double valueSize = 24;
+
   static double padding(BuildContext context) =>
-      Responsive.isCompact(context) ? AppSpacing.sm + 4 : AppSpacing.md;
-  static double badge(BuildContext context) => Responsive.isCompact(context) ? 36 : 44;
+      Responsive.isCompact(context) ? AppSpacing.sm + 4 : AppSpacing.md - 2;
+  static double badge(BuildContext context) => Responsive.isCompact(context) ? 36 : 40;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final badge = _SummaryTile.badge(context);
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(padding(context)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Container(
-              width: badge,
-              height: badge,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(icon, size: 22, color: color),
+    return AppCard(
+      padding: EdgeInsets.all(padding(context)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Container(
+            width: badge,
+            height: badge,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                  ),
+            child: Icon(icon, size: 22, color: color),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: theme.textTheme.headlineSmall
+                      ?.copyWith(fontSize: valueSize, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 2),
-                Text(
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
                   label,
                   style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.textMuted),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

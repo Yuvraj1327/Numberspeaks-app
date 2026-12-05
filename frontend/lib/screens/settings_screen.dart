@@ -13,6 +13,7 @@ import '../core/logout_helper.dart';
 import '../repositories/auth_repository.dart';
 import '../routing/app_routes.dart';
 import '../widgets/screen_header.dart';
+import '../widgets/ui_kit.dart';
 
 /// Kept in sync with `pubspec.yaml`'s `version:` field by hand — adding a
 /// package just to read it back at runtime (`package_info_plus`) would be
@@ -38,7 +39,8 @@ class SettingsTab extends StatelessWidget {
     return ListView(
       padding: Responsive.pageInsets(context),
       children: [
-        const ScreenHeader(eyebrow: 'Preferences', title: 'Settings'),
+        const ScreenHeader(
+            eyebrow: 'Preferences', title: 'Settings', icon: Icons.tune_rounded),
         const SizedBox(height: AppSpacing.lg),
         _SettingsGroup(
           children: [
@@ -50,7 +52,7 @@ class SettingsTab extends StatelessWidget {
             ),
             _SettingsTile(
               icon: Icons.groups_outlined,
-              title: 'Casino users',
+              title: 'Casino Users',
               subtitle: 'WhatsApp numbers, carried balances and history',
               onTap: () => Navigator.of(context).pushNamed(AppRoutes.users),
             ),
@@ -62,7 +64,7 @@ class SettingsTab extends StatelessWidget {
             ),
             _SettingsTile(
               icon: Icons.tune_outlined,
-              title: 'Rates & WhatsApp message',
+              title: 'Rates & WhatsApp Message',
               subtitle: 'Personal / referral percentages and the message template',
               onTap: () => Navigator.of(context).pushNamed(AppRoutes.rates),
             ),
@@ -91,26 +93,26 @@ class SettingsTab extends StatelessWidget {
           children: [
             _SettingsTile(
               icon: Icons.download_outlined,
-              title: 'Export users (CSV)',
+              title: 'Export Users (CSV)',
               onTap: () => downloadAndSave(context,
                   apiPath: '/export/users.csv', fileName: 'users.csv', allowedExtension: 'csv'),
             ),
             _SettingsTile(
               icon: Icons.table_view_outlined,
-              title: 'Export referral ledger (CSV)',
+              title: 'Export Referral Ledger (CSV)',
               onTap: () => downloadAndSave(context,
                   apiPath: '/export/referrals.csv', fileName: 'referral-ledger.csv', allowedExtension: 'csv'),
             ),
             _SettingsTile(
               icon: Icons.backup_outlined,
-              title: 'Back up all data',
+              title: 'Back Up All Data',
               subtitle: 'Downloads one JSON file of users, weeks, referrals and settings',
               onTap: () => downloadAndSave(context,
                   apiPath: '/backup', fileName: 'numberspeaks-backup.json', allowedExtension: 'json'),
             ),
             _SettingsTile(
               icon: Icons.restore_outlined,
-              title: 'Restore from backup',
+              title: 'Restore From Backup',
               subtitle: 'Merges a backup file into this account',
               onTap: () => _restoreBackup(context),
               showDivider: false,
@@ -122,7 +124,7 @@ class SettingsTab extends StatelessWidget {
           children: [
             _SettingsTile(
               icon: Icons.logout,
-              title: 'Logout',
+              title: 'Log Out',
               iconColor: AppTheme.danger,
               titleColor: AppTheme.danger,
               onTap: () => confirmAndLogout(context, auth),
@@ -220,11 +222,9 @@ class _SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        child: Column(children: children),
-      ),
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      child: Column(children: children),
     );
   }
 }
@@ -254,16 +254,17 @@ class _SettingsTile extends StatelessWidget {
       children: [
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 2),
-          leading: IconBadge(icon: icon, color: iconColor ?? AppTheme.blue, size: 40),
+          leading: IconBadge(icon: icon, color: iconColor ?? AppTheme.blue, size: 42),
           title: Text(title,
-              style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500)),
+              style: TextStyle(
+                  color: titleColor, fontSize: 15.5, fontWeight: FontWeight.w600)),
           subtitle: subtitle != null
               ? Text(subtitle!, style: Theme.of(context).textTheme.bodySmall)
               : null,
-          trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
           onTap: onTap,
         ),
-        if (showDivider) const Divider(height: 1, indent: 72, endIndent: AppSpacing.md),
+        if (showDivider) const Divider(height: 1, indent: 74, endIndent: AppSpacing.md),
       ],
     );
   }
