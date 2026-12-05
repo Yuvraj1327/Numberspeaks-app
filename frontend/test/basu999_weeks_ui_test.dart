@@ -331,6 +331,39 @@ void main() {
     expect(ReportUploadScreen.pickerInitialRange(past, today), past);
   });
 
+  testWidgets('first-report dialog says when a new user may be an earlier one renamed', (tester) async {
+    final preview = CalculationPreview.fromJson({
+      'report_id': 'r',
+      'player_count': 110,
+      'admin_excluded_count': 1,
+      'first_report_user_count': 2,
+      'first_report_users': ['744SHAKSHAIGAME', '758NEW'],
+      'needs_first_report_choice': true,
+      'possible_renames': [
+        {'user_name': '744SHAKSHAIGAME', 'previous_user_name': '744MANU'},
+      ],
+    });
+    expect(preview.possibleRenames.single.previousUserName, '744MANU');
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showFirstReportChoiceDialog(context, preview),
+          child: const Text('open'),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('possible-renames')), findsOneWidget);
+    expect(find.textContaining('744SHAKSHAIGAME  ←  earlier 744MANU'), findsOneWidget);
+    // without a hint the box is not shown
+    final plain = CalculationPreview.fromJson({...{
+      'report_id': 'r', 'player_count': 1, 'first_report_user_count': 1,
+      'first_report_users': ['758NEW'], 'needs_first_report_choice': true,
+    }});
+    expect(plain.possibleRenames, isEmpty);
+  });
+
   test('FirstReportMode wire values and the preview model', () {
     expect(FirstReportMode.baseline.wire, 'baseline');
     expect(FirstReportMode.calculate.wire, 'calculate');

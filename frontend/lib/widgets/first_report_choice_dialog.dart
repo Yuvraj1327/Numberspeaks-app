@@ -52,6 +52,32 @@ class _FirstReportChoiceDialogState extends State<_FirstReportChoiceDialog> {
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
             ),
           ],
+          if (p.possibleRenames.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              key: const Key('possible-renames'),
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Same account under a new name?', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  for (final r in p.possibleRenames)
+                    Text('${r.userName}  ←  earlier ${r.previousUserName}', style: const TextStyle(fontSize: 12.5)),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'If so, Cancel and correct that row\'s name to the earlier one in the review screen, so its '
+                    'previous total is used. The other users are simply not in any earlier report.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.md),
           const Text('Choose how to treat their first report:'),
           const SizedBox(height: AppSpacing.sm),

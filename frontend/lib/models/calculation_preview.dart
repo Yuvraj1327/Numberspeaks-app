@@ -1,3 +1,10 @@
+/// A new user who may be an earlier user under a new name (a hint, never applied automatically).
+class PossibleRename {
+  final String userName;
+  final String previousUserName;
+  const PossibleRename({required this.userName, required this.previousUserName});
+}
+
 /// GET /api/v1/reports/{report_id}/calculation-preview — what the admin must know before confirming
 /// a calculation: how many players have no earlier report (and so need a Baseline / First-report
 /// choice) and how many Admin rows are excluded.
@@ -9,6 +16,7 @@ class CalculationPreview {
   final List<String> firstReportUsers;
   final bool needsFirstReportChoice;
   final String? previousReportLabel;
+  final List<PossibleRename> possibleRenames;
 
   /// Set when the report dated just before this one is not calculated: it must be calculated (or
   /// deleted) first, otherwise this week would be compared with an older report.
@@ -22,6 +30,7 @@ class CalculationPreview {
     required this.firstReportUsers,
     required this.needsFirstReportChoice,
     this.previousReportLabel,
+    this.possibleRenames = const [],
     this.blockedByReportLabel,
   });
 
@@ -33,6 +42,13 @@ class CalculationPreview {
         firstReportUsers: [for (final n in (json['first_report_users'] as List<dynamic>? ?? [])) n.toString()],
         needsFirstReportChoice: json['needs_first_report_choice'] as bool? ?? false,
         previousReportLabel: json['previous_report_label'] as String?,
+        possibleRenames: [
+          for (final r in (json['possible_renames'] as List<dynamic>? ?? []))
+            PossibleRename(
+              userName: (r as Map<String, dynamic>)['user_name'] as String? ?? '',
+              previousUserName: r['previous_user_name'] as String? ?? '',
+            ),
+        ],
         blockedByReportLabel: json['blocked_by_report_label'] as String?,
       );
 }

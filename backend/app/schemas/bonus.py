@@ -179,6 +179,13 @@ class CalculateBonusRequest(BaseModel):
     )
 
 
+class PossibleRename(BaseModel):
+    """A new user whose ID starts with the same number as ONE earlier user missing from this report."""
+
+    user_name: str
+    previous_user_name: str
+
+
 class CalculationPreview(BaseModel):
     """What the admin must know before confirming a calculation."""
 
@@ -188,6 +195,9 @@ class CalculationPreview(BaseModel):
     first_report_user_count: int = Field(0, description="Players with no earlier report.")
     first_report_users: List[str] = Field(default_factory=list, description="Up to 10 of their names.")
     needs_first_report_choice: bool = False
+    possible_renames: List[PossibleRename] = Field(
+        default_factory=list, description="Hints only: a new user that may be an earlier user under a new name."
+    )
     previous_report_label: Optional[str] = Field(None, description="The report differences are taken from, if any.")
     blocked_by_report_label: Optional[str] = Field(
         None, description="Set when the report dated just before this one is not calculated: calculate or delete it first."

@@ -20,11 +20,12 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from supabase import Client
 
 from app.api.deps import CurrentUser, assert_report_modifiable, get_current_user, get_db, get_report_or_404
-from app.schemas.bonus import BonusCalculationSummary, BonusResult, CalculateBonusRequest, CalculationPreview
+from app.schemas.bonus import BonusCalculationSummary, BonusResult, CalculateBonusRequest, CalculationPreview, PossibleRename
 from app.services.report_locks import report_busy_guard
 from app.services.bonus_service import (
     FirstReportChoiceRequired,
     find_first_report_users,
+    find_possible_renames,
     run_bonus_calculation,
     split_players,
 )
@@ -90,6 +91,7 @@ def calculation_preview(
     names = sorted((row.get("users") or {}).get("name", "") for row in players if row["user_id"] in first_ids)
     previous = earlier[0] if earlier else None
     blocked = blocking_previous_report(db, owner_id, report)
+    hints = find_possible_renames(db, owner_id, report, first_ids, {row["user_id"] for row in rows})
     return CalculationPreview(
         report_id=report_id,
         player_count=len(players),
@@ -97,6 +99,7 @@ def calculation_preview(
         first_report_user_count=len(first_ids),
         first_report_users=names[:10],
         needs_first_report_choice=bool(first_ids),
+        possible_renames=[PossibleRename(user_name=n, previous_user_name=o) for n, o in sorted(hints.items())],
         previous_report_label=(week_label(previous) or previous.get("file_name")) if previous else None,
         blocked_by_report_label=(week_label(blocked) or blocked.get("file_name")) if blocked else None,
     )

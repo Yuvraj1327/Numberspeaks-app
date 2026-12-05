@@ -385,3 +385,24 @@ def test_overlapping_or_duplicate_periods_are_still_rejected(a):
     assert r.status_code == 409
     r = a.post("/reports/upload", files={"file": ("n.pdf", party_pdf(14), "application/pdf")}, data=W13)
     assert r.status_code == 409 and r.headers.get("X-Error-Code") == "period_exists"
+
+
+# --- "no previous report": tell the admin WHY (new user vs the same account under a new name) ---------
+def test_preview_hints_when_a_new_user_may_be_an_earlier_one_renamed(a):
+    a.run_week([("744MANU", -1000), ("111OTHER", -500), ("222KEEP", -300)], mode="baseline")
+    # next week: 744MANU is gone and 744SHAKSHAIGAME (same number) appears; 758NEW is simply new
+    rid = a.upload([("744SHAKSHAIGAME", -1200), ("758NEW", -100), ("111OTHER", -600), ("222KEEP", -400)]).json()["report_id"]
+    p = a.get(f"/reports/{rid}/calculation-preview").json()
+    assert p["first_report_users"] == ["744SHAKSHAIGAME", "758NEW"]
+    assert p["possible_renames"] == [{"user_name": "744SHAKSHAIGAME", "previous_user_name": "744MANU"}]
+    # a hint only: nothing is linked automatically, the admin still has to choose
+    assert a.post_raw(f"/reports/{rid}/calculate-bonus").status_code == 409
+
+
+def test_no_hint_when_the_earlier_user_is_still_in_the_report_or_numbers_clash(a):
+    a.run_week([("744MANU", -1000), ("745AAA", -1), ("745BBB", -1)], mode="baseline")
+    # 744MANU still present -> 744NEWGUY is a different person; 745 has two earlier candidates -> no guess
+    rid = a.upload([("744MANU", -1100), ("744NEWGUY", -5), ("745NEWCOMER", -5)]).json()["report_id"]
+    p = a.get(f"/reports/{rid}/calculation-preview").json()
+    assert sorted(p["first_report_users"]) == ["744NEWGUY", "745NEWCOMER"]
+    assert p["possible_renames"] == []

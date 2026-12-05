@@ -39,6 +39,7 @@ reports for previous balances) and adds a new history run each time.
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -76,6 +77,7 @@ from app.services.reports_service import (
     bonus_result_row_to_raw,
     chunked,
     default_row_reference,
+    fetch_all,
     safe_error,
     to_bonus_result,
     update_calculation_status,
@@ -121,6 +123,44 @@ def find_first_report_users(db: Client, owner_id: str, report: dict, player_ids:
         return set()
     previous, _sources, _earlier = previous_state_detail(db, owner_id, before_report=report, needed_user_ids=player_ids)
     return player_ids - set(previous)
+
+
+_ID_NUMBER = re.compile(r"^\d{3,}")
+
+
+def find_possible_renames(
+    db: Client, owner_id: str, report: dict, first_ids: Set[str], report_user_ids: Set[str]
+) -> Dict[str, str]:
+    """
+    {new user name: earlier user name} for a user with no earlier report whose ID starts with the same
+    number as exactly ONE earlier user that is missing from this report — e.g. 744SHAKSHAIGAME vs the
+    earlier 744MANU. It is a HINT for the admin (the same account may have been renamed in the PDF):
+    nothing is linked or guessed automatically.
+    """
+    if not first_ids:
+        return {}
+    earlier_state, _sources, _earlier = previous_state_detail(db, owner_id, before_report=report)
+    missing = set(earlier_state) - report_user_ids
+    if not missing:
+        return {}
+    names = {
+        u["id"]: u["name"]
+        for u in fetch_all(
+            lambda a, b: db.table("users").select("id, name").eq("owner_id", owner_id).order("id").range(a, b).execute()
+        )
+    }
+    by_number: Dict[str, List[str]] = {}
+    for uid in missing:
+        match = _ID_NUMBER.match(names.get(uid, ""))
+        if match:
+            by_number.setdefault(match.group(), []).append(names[uid])
+    hints: Dict[str, str] = {}
+    for uid in first_ids:
+        name = names.get(uid, "")
+        match = _ID_NUMBER.match(name)
+        if match and len(by_number.get(match.group(), [])) == 1:
+            hints[name] = by_number[match.group()][0]
+    return hints
 
 
 def run_bonus_calculation(
