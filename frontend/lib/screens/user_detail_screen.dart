@@ -492,9 +492,11 @@ class _BreakdownCard extends StatelessWidget {
         icon: Icons.calculate_outlined,
         title: 'Calculation Breakdown',
         child: Text(
-          r.calculationStatus == 'invalid'
-              ? 'This row could not be calculated. Correct it on the review screen and calculate again.'
-              : 'No calculation yet. Review the report and press "Confirm & Calculate".',
+          r.isExcluded
+              ? (r.basisNote ?? 'Admin row: excluded from bonus calculations.')
+              : r.calculationStatus == 'invalid'
+                  ? 'This row could not be calculated. Correct it on the review screen and calculate again.'
+                  : 'No calculation yet. Review the report and press "Confirm & Calculate".',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppTheme.textMuted),
         ),
       );
@@ -512,11 +514,21 @@ class _BreakdownCard extends StatelessWidget {
       title: 'Calculation Breakdown',
       child: Column(
         children: [
+          if (r.basisNote != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Text(
+                r.basisNote!,
+                key: const Key('basis-note'),
+                style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.blue, fontSize: 13),
+              ),
+            ),
           if (r.weeklyChange != null) ...[
             _BreakdownRow(
               label: 'Previous report total',
               value: Formatters.signed(r.previousReportTotal ?? 0),
               color: signColor(r.previousReportTotal),
+              note: r.previousReportLabel == null ? null : 'Taken from the report for ${r.previousReportLabel}',
             ),
             _BreakdownRow(
               label: 'Current report total',
@@ -889,6 +901,8 @@ class _WeeksCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           _StatGrid(
             children: [
+              if (w.calcBasis == 'baseline') const _MiniStat('Basis', 'Baseline'),
+              if (w.calcBasis == 'first_report') const _MiniStat('Basis', 'First report'),
               if (w.previousReportTotal != null)
                 _MiniStat('Prev Total', Formatters.points(w.previousReportTotal!)),
               _MiniStat('Current Total', Formatters.points(w.profitLoss)),

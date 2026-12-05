@@ -9,8 +9,10 @@ The real token check is covered separately in test_auth.py.
 """
 
 import io
+import itertools
 import os
 import sys
+from datetime import date, timedelta
 from typing import List, Optional, Sequence, Tuple
 
 import pytest
@@ -40,11 +42,11 @@ HEADERS = ["No", "User Name", "WhatsApp Number", "Level", "Casino Pts", "Sport P
 Row = Tuple[str, float]
 
 
-def build_pdf(rows: Sequence[Row], rows_per_page: Optional[int] = None) -> bytes:
+def build_pdf(rows: Sequence[Row], rows_per_page: Optional[int] = None, levels: Optional[dict] = None) -> bytes:
     """A 'Party Profit Loss' style PDF. With `rows_per_page`, the table is
     split so the PDF genuinely has several pages (each with its own header)."""
     data_rows = [
-        [str(i + 1), name, "", "Gold", "10.00", "5.00", "1.00", f"{pl:.2f}", "User"]
+        [str(i + 1), name, "", (levels or {}).get(name, "Gold"), "10.00", "5.00", "1.00", f"{pl:.2f}", "User"]
         for i, (name, pl) in enumerate(rows)
     ]
     chunks: List[List[List[str]]] = []
@@ -83,11 +85,25 @@ class Api:
         self.c = client
         self.h = {"X-Test-User": user_id}
         self.user_id = user_id
+        self._weeks = itertools.count()
+
+    def next_period(self) -> dict:
+        """The reporting period is mandatory on upload: successive uploads get successive weeks
+        (Mon-Sun from 2026-01-05) unless a test passes its own dates."""
+        start = date(2026, 1, 5) + timedelta(days=7 * next(self._weeks))
+        return {"period_start": start.isoformat(), "period_end": (start + timedelta(days=6)).isoformat()}
 
     def get(self, url, **kw):
         return self.c.get("/api/v1" + url, headers=self.h, **kw)
 
     def post(self, url, **kw):
+        # Existing flows calculate first reports on their full total; the first-report choice is
+        # tested explicitly (pass json=... or call post_raw to omit it).
+        if url.endswith("/calculate-bonus") and "json" not in kw:
+            kw["json"] = {"first_report_mode": "calculate"}
+        return self.c.post("/api/v1" + url, headers=self.h, **kw)
+
+    def post_raw(self, url, **kw):
         return self.c.post("/api/v1" + url, headers=self.h, **kw)
 
     def patch(self, url, **kw):
@@ -100,27 +116,30 @@ class Api:
         return self.c.delete("/api/v1" + url, headers=self.h, **kw)
 
     # --- workflow helpers --------------------------------------------------
-    def upload(self, rows: Sequence[Row], name: str = "week.pdf", rows_per_page: Optional[int] = None):
-        pdf = build_pdf(rows, rows_per_page)
-        return self.post("/reports/upload", files={"file": (name, pdf, "application/pdf")})
+    def upload(self, rows: Sequence[Row], name: str = "week.pdf", rows_per_page: Optional[int] = None,
+               period: Optional[dict] = None, levels: Optional[dict] = None):
+        pdf = build_pdf(rows, rows_per_page, levels)
+        return self.post("/reports/upload", files={"file": (name, pdf, "application/pdf")},
+                         data=period if period is not None else self.next_period())
 
     def results(self, report_id: str):
         r = self.get(f"/reports/{report_id}/results")
         assert r.status_code == 200, r.text
         return {row["user_name"]: row for row in r.json()}
 
-    def calculate(self, report_id: str):
+    def calculate(self, report_id: str, mode: Optional[str] = "calculate"):
         v = self.post(f"/reports/{report_id}/validate")
         assert v.status_code == 200, v.text
         assert v.json()["status"] == "validated", v.text
-        return self.post(f"/reports/{report_id}/calculate-bonus")
+        return self.post(f"/reports/{report_id}/calculate-bonus", json={"first_report_mode": mode} if mode else {})
 
-    def run_week(self, rows: Sequence[Row], name: str = "week.pdf"):
+    def run_week(self, rows: Sequence[Row], name: str = "week.pdf", mode: Optional[str] = "calculate",
+                 levels: Optional[dict] = None, period: Optional[dict] = None):
         """Upload + validate + calculate; returns (report_id, results-by-name)."""
-        up = self.upload(rows, name)
+        up = self.upload(rows, name, levels=levels, period=period)
         assert up.status_code == 200, up.text
         report_id = up.json()["report_id"]
-        calc = self.calculate(report_id)
+        calc = self.calculate(report_id, mode)
         assert calc.status_code == 200, calc.text
         assert calc.json()["status"] == "completed", calc.text
         return report_id, {r["user_name"]: r for r in calc.json()["results"]}

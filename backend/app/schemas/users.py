@@ -46,6 +46,7 @@ class HistoryEntry(BaseModel):
     own_lb: Optional[float] = None
     total_rb: Optional[float] = None
     total_bonus: Optional[float] = None
+    calc_basis: Optional[str] = None
 
 
 class UserHistory(BaseModel):
@@ -70,6 +71,8 @@ class WeekEntry(BaseModel):
     previous_report_total: Optional[float] = None  # None = calculated before weekly differences existed
     weekly_change: Optional[float] = None
     bonus_basis: Optional[float] = None
+    calc_basis: Optional[str] = None  # 'weekly_difference' | 'baseline' | 'first_report' | None (legacy)
+    previous_report_label: Optional[str] = None  # the week the previous total was taken from
     personal_adjustment: float
     referral_adjustment: float
     previous_balance: float

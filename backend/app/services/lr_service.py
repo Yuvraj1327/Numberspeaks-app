@@ -226,6 +226,7 @@ def annotate_lr(db: Client, owner_id: str, report_id: str, results: list) -> lis
                 rate=float(e["rate"]),
                 referred_pl=_opt(pl),
                 amount_source="report" if manual is None else "manual",
+                adjustment=_opt(e.get("adjustment")),
                 rb=_opt(e.get("rb_coins")),
                 source_rb=_opt(e.get("source_rb")),
                 source_referred_pl=_opt(e.get("source_referred_pl")),

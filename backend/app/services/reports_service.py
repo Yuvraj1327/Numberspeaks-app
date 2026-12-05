@@ -290,7 +290,7 @@ BONUS_RESULT_SELECT = (
     "personal_rate_used, personal_adjustment, referral_adjustment, "
     "previous_balance, final_balance, payable_bonus, carry_forward_balance, "
     "calculated_at, whatsapp_send_status, whatsapp_send_error, whatsapp_sent_at, "
-    "source_own_lb, source_total_rb, source_total_bonus, import_flags, own_lb, total_rb, total_bonus, calc_flags, "
+    "source_own_lb, source_total_rb, source_total_bonus, import_flags, own_lb, total_rb, total_bonus, calc_flags, calc_basis, previous_report_id, "
     "users(id, name, level, whatsapp_number, client_id)"
 )
 
@@ -424,6 +424,8 @@ def to_bonus_result(row: dict) -> BonusResult:
         source_total_bonus=_f(row.get("source_total_bonus")),
         import_flags=list(row.get("import_flags") or []),
         calc_flags=list(row.get("calc_flags") or []),
+        calc_basis=row.get("calc_basis"),
+        previous_report_id=row.get("previous_report_id"),
         send_status=row.get("whatsapp_send_status") or "pending",
         send_error=row.get("whatsapp_send_error"),
         sent_at=row.get("whatsapp_sent_at"),

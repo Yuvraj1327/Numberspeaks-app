@@ -26,6 +26,14 @@ For one report it:
      LR Bonus ledger row (previous LR bonus, T.B, surplus). All of it is additive: the Win/Loss
      carry-forward figures above are computed exactly as before.
 
+  7. FIRST REPORT: a user with no earlier report has no weekly difference to take. The admin chooses,
+     per calculation, between "baseline" (the cumulative total is saved, the bonus is zero) and
+     "calculate" (the percentage is applied to the whole first-report total). The calculation refuses
+     to guess: with such users present and no choice made, it raises FirstReportChoiceRequired.
+  8. ADMIN ROWS (Level = Admin) are the house account, not players: their source data is kept as
+     imported, but they are marked 'excluded' and never get a bonus, a payable amount, a carry-forward,
+     a referral effect or an LR ledger row.
+
 Recalculating the same report gives the same numbers (it only reads EARLIER
 reports for previous balances) and adds a new history run each time.
 """
@@ -34,7 +42,7 @@ import logging
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from uuid import uuid4
 
 from supabase import Client
@@ -43,10 +51,17 @@ from app.schemas.bonus import BonusCalculationError, BonusResult
 from app.schemas.report import ExtractedRecord
 from app.schemas.validation import InvalidRecord
 from app.services.bonus_calculator import (
+    BASIS_ADMIN,
+    BASIS_BASELINE,
+    BASIS_FIRST_REPORT,
+    BASIS_WEEKLY,
+    FIRST_REPORT_BASELINE,
+    FIRST_REPORT_MODES,
     NO_COINS,
     ZERO,
     coins,
     exact_adjustment,
+    is_admin_level,
     lr_surplus,
     money,
     personal_adjustment,
@@ -73,23 +88,64 @@ logger = logging.getLogger("numberspeaks")
 
 SAVE_WORKERS = 8  # parallel row-save requests during a calculation
 
+# Figures cleared on an excluded (Admin) row so it can never count towards a payable total.
+_EXCLUDED_NULLS = (
+    "bonus_amount", "payable_bonus", "previous_report_total", "current_report_total", "weekly_change",
+    "bonus_basis", "personal_rate_used", "personal_adjustment", "referral_adjustment", "previous_balance",
+    "final_balance", "carry_forward_balance", "own_lb", "total_rb", "total_bonus",
+)
+ADMIN_EXCLUDED_FLAG = "Admin row: kept as imported but excluded from bonus, payable and carry-forward calculations."
+
+
+class FirstReportChoiceRequired(Exception):
+    """Some users have no earlier report and the admin has not yet chosen how to treat them."""
+
+    def __init__(self, user_count: int, names: List[str]):
+        super().__init__(f"{user_count} user(s) have no earlier report")
+        self.user_count = user_count
+        self.names = names
+
+
+def split_players(rows: List[dict]) -> Tuple[List[dict], List[dict]]:
+    """(players, admin_rows) — admin rows are identified by the user's Level."""
+    players: List[dict] = []
+    admins: List[dict] = []
+    for row in rows:
+        (admins if is_admin_level((row.get("users") or {}).get("level")) else players).append(row)
+    return players, admins
+
+
+def find_first_report_users(db: Client, owner_id: str, report: dict, player_ids: Set[str]) -> Set[str]:
+    """Player user ids that have NO earlier calculated report to take a difference from."""
+    if not player_ids:
+        return set()
+    previous, _sources, _earlier = previous_state_detail(db, owner_id, before_report=report, needed_user_ids=player_ids)
+    return player_ids - set(previous)
+
 
 def run_bonus_calculation(
     db: Client,
     owner_id: str,
     report: dict,
     rows: List[dict],
+    first_report_mode: Optional[str] = None,
 ) -> Tuple[int, List[BonusResult], List[BonusCalculationError]]:
     """
     Validates, calculates and saves a bonus breakdown for each row of
     `report`. Returns (calculated_count, results, errors).
+
+    `first_report_mode` ('baseline' | 'calculate') is how users with no earlier report are treated;
+    it is required whenever there are such users (FirstReportChoiceRequired otherwise).
     """
+    if first_report_mode is not None and first_report_mode not in FIRST_REPORT_MODES:
+        raise ValueError(f"first_report_mode must be one of {FIRST_REPORT_MODES}")
     report_id = report["id"]
     results: List[BonusResult] = []
     errors: List[BonusCalculationError] = []
 
     # --- 1. validate every row ------------------------------------------------
     valid: List[Tuple[dict, ExtractedRecord]] = []
+    invalid_ids: List[str] = []  # persisted only after the first-report choice is known (no side effects before it)
     for row in rows:
         user = row.get("users") or {}
         user_name = user.get("name")
@@ -106,15 +162,45 @@ def run_bonus_calculation(
                 BonusCalculationError(bonus_result_id=bonus_result_id, user_name=user_name, issues=outcome.issues)
             )
             if bonus_result_id:
-                try:
-                    update_calculation_status(db, owner_id, bonus_result_id, "invalid")
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Could not persist 'invalid' status for row %s: %s", bonus_result_id, safe_error(exc))
+                invalid_ids.append(bonus_result_id)
             continue
 
         valid.append((row, outcome))
 
+    # Admin rows are the house account: kept as imported, never calculated.
+    admin_rows = [(row, rec) for row, rec in valid if is_admin_level((row.get("users") or {}).get("level"))]
+    valid = [(row, rec) for row, rec in valid if not is_admin_level((row.get("users") or {}).get("level"))]
+    now_ts = datetime.now(timezone.utc).isoformat()
+
+    def persist_pre_calc_statuses() -> None:
+        for bonus_result_id in invalid_ids:
+            try:
+                update_calculation_status(db, owner_id, bonus_result_id, "invalid")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not persist 'invalid' status for row %s: %s", bonus_result_id, safe_error(exc))
+        for row, _rec in admin_rows:
+            try:
+                db.table("bonus_results").update(
+                    {
+                        **{col: None for col in _EXCLUDED_NULLS},
+                        "calculation_status": "excluded",
+                        "calc_basis": BASIS_ADMIN,
+                        "calc_flags": [ADMIN_EXCLUDED_FLAG],
+                        "calculated_at": now_ts,
+                    }
+                ).eq("owner_id", owner_id).eq("id", row["id"]).execute()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not mark admin row %s as excluded: %s", row["id"], safe_error(exc))
+                errors.append(
+                    BonusCalculationError(
+                        bonus_result_id=row["id"],
+                        user_name=(row.get("users") or {}).get("name"),
+                        issues=["Admin row could not be marked as excluded. Please calculate again."],
+                    )
+                )
+
     if not valid:
+        persist_pre_calc_statuses()
         return 0, results, errors
 
     # --- 2. rates, referrals, previous balances --------------------------------
@@ -131,17 +217,28 @@ def run_bonus_calculation(
         needed_user_ids=set(current_total_by_user),
     )
     previous_report = earlier_reports[0] if earlier_reports else None
+
+    # Users with no earlier report: the admin must say how to treat them (never guessed).
+    first_time_users = {uid for uid in current_total_by_user if uid not in previous}
+    names_by_user: Dict[str, str] = {
+        row["user_id"]: (row.get("users") or {}).get("name", "") for row, _ in valid
+    }
+    if first_time_users and first_report_mode is None:
+        raise FirstReportChoiceRequired(
+            len(first_time_users), sorted(names_by_user[u] for u in first_time_users)[:10]
+        )
+    persist_pre_calc_statuses()
+    baseline_users = first_time_users if first_report_mode == FIRST_REPORT_BASELINE else set()
     previous_ledger = (
         {r["user_id"]: r for r in fetch_ledger_rows(db, owner_id, previous_report["id"])} if previous_report else {}
     )
     existing_ledger = {r["user_id"]: r for r in fetch_ledger_rows(db, owner_id, report_id)}
     reports_by_id = {r["id"]: r for r in earlier_reports}
     # This week's actual win/loss: current cumulative total minus the previous one.
+    # A baseline user has nothing to take a difference from: their week is 0 (the total is only saved).
     profit_loss_by_user: Dict[str, Decimal] = {
-        uid: money(total - previous.get(uid, (ZERO, ZERO))[1]) for uid, total in current_total_by_user.items()
-    }
-    names_by_user: Dict[str, str] = {
-        row["user_id"]: (row.get("users") or {}).get("name", "") for row, _ in valid
+        uid: ZERO if uid in baseline_users else money(total - previous.get(uid, (ZERO, ZERO))[1])
+        for uid, total in current_total_by_user.items()
     }
 
     referral_by_referrer: Dict[str, Decimal] = {}
@@ -158,7 +255,7 @@ def run_bonus_calculation(
                     user_name=names_by_user.get(referrer_id),
                     issues=[
                         "A referral entry was skipped because the referrer or the referred user "
-                        "does not have a valid row in this report."
+                        "does not have a valid player row in this report (Admin rows are excluded)."
                     ],
                 )
             )
@@ -173,7 +270,7 @@ def run_bonus_calculation(
 
     # --- 3. settle + save each user ----------------------------------------------
     run_id = str(uuid4())
-    now = datetime.now(timezone.utc).isoformat()
+    now = now_ts
     history_rows: List[dict] = []
     calculated = 0
 
@@ -186,6 +283,12 @@ def run_bonus_calculation(
 
         previous_total = previous.get(user_id, (ZERO, ZERO))[1]
         weekly_change = profit_loss_by_user[user_id]
+        if user_id in baseline_users:
+            basis = BASIS_BASELINE
+        elif user_id in first_time_users:
+            basis = BASIS_FIRST_REPORT
+        else:
+            basis = BASIS_WEEKLY
         personal = personal_adjustment(weekly_change, personal_rate)
         settlement = settle_balance(
             previous.get(user_id, (ZERO, ZERO))[0],
@@ -209,6 +312,11 @@ def run_bonus_calculation(
                     f"{label} on the sheet is {_coins_text(printed)} but the calculated {label} is "
                     f"{_coins_text(computed)}. The sheet value is kept as imported."
                 )
+        if basis == BASIS_BASELINE:
+            flags.append(
+                "Baseline report: there is no earlier report for this client, so the cumulative total was "
+                "saved and no bonus was generated. Bonuses start from the next report."
+            )
         source_report_id = previous_sources.get(user_id)
         if previous_report is not None and source_report_id and source_report_id != previous_report["id"]:
             older = reports_by_id.get(source_report_id) or {}
@@ -240,7 +348,12 @@ def run_bonus_calculation(
             # now means "the final PAYABLE bonus" (never negative).
             "bonus_amount": float(settlement.payable_bonus),
             "payable_bonus": float(settlement.payable_bonus),
-            "previous_report_total": float(previous_total),
+            # a baseline row has no previous total at all (None); a first report calculated on its
+            # full total keeps the original behaviour: previous total 0
+            "previous_report_total": None if user_id in baseline_users else float(previous_total),
+            "calc_basis": basis,
+            # audit: the report the previous total came from (None for a first report)
+            "previous_report_id": None if user_id in first_time_users else previous_sources.get(user_id),
             "current_report_total": float(current_total_by_user[user_id]),
             "weekly_change": float(weekly_change),
             "bonus_basis": float(weekly_change),
@@ -271,6 +384,7 @@ def run_bonus_calculation(
         save_errors = list(pool.map(save_row, planned))
 
     ledger_items: List[dict] = []
+    basis_by_row = {item[0]["id"]: item[2]["calc_basis"] for item in planned}
     for (row, record, update, settlement, lr), save_error in zip(planned, save_errors):
         user_id = row["user_id"]
         bonus_result_id = row["id"]
@@ -300,6 +414,7 @@ def run_bonus_calculation(
                 "user_id": user_id,
                 "profit_loss": float(to_decimal(record.profit_loss)),
                 "previous_report_total": update["previous_report_total"],
+                "calc_basis": basis_by_row[bonus_result_id],
                 "weekly_change": update["weekly_change"],
                 "personal_rate": float(personal_rate),
                 "personal_adjustment": float(settlement.personal_adjustment),

@@ -29,6 +29,9 @@ class ReferralEntry {
   final String? periodStart;
   final String? periodEnd;
 
+  /// Set when a standing referral (applied every week) created this entry.
+  final String? linkId;
+
   const ReferralEntry({
     required this.entryId,
     required this.reportId,
@@ -45,7 +48,11 @@ class ReferralEntry {
     this.note,
     this.periodStart,
     this.periodEnd,
+    this.linkId,
   });
+
+  /// Created by a standing referral: it repeats every week until the admin ends it.
+  bool get isStanding => linkId != null;
 
   bool get isManual => amountSource == 'manual';
 
@@ -68,6 +75,7 @@ class ReferralEntry {
       note: json['note'] as String?,
       periodStart: json['period_start'] as String?,
       periodEnd: json['period_end'] as String?,
+      linkId: json['link_id'] as String?,
     );
   }
 }

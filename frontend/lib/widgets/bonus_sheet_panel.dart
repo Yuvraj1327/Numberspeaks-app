@@ -189,35 +189,42 @@ class BonusSheetPanel extends StatelessWidget {
   Widget _referralRow(ReferralLine line) {
     final differs = line.sourceRb != null && line.rb != null && line.sourceRb != line.rb;
     final pl = line.referredPl;
+    // The referred user's WEEKLY result (this week's total minus last week's), the rate and what it earns.
+    final week = pl == null
+        ? 'Weekly result —'
+        : pl < 0
+            ? 'Weekly loss ${Formatters.points(pl.abs())}'
+            : pl > 0
+                ? 'Weekly win ${Formatters.points(pl)}'
+                : 'No change this week';
+    final earned = line.adjustment;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(children: [
-        Expanded(
-          flex: 3,
-          child: Text('R.N ${line.label}',
-              overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-        ),
-        Expanded(
-          flex: 3,
-          child: Text(
-            pl == null ? 'P/L —' : 'P/L ${pl > 0 ? '+' : ''}${Formatters.points(pl)}',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text('R.N ${line.label}',
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
           ),
-        ),
-        Text('${Formatters.percent(line.rate)} ', style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-        Text(
-          line.rb == null ? 'R.B —' : 'R.B ${coins(line.rb)}',
-          style: TextStyle(fontWeight: FontWeight.w800, color: _signColor(line.rb)),
-        ),
-        if (differs)
-          Tooltip(
-            message: 'The sheet printed R.B ${coins(line.sourceRb)}',
-            child: const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: Icon(Icons.info_outline, size: 15, color: AppTheme.warning),
+          Text(
+            line.rb == null ? 'R.B —' : 'R.B ${coins(line.rb)}',
+            style: TextStyle(fontWeight: FontWeight.w800, color: _signColor(line.rb)),
+          ),
+          if (differs)
+            Tooltip(
+              message: 'The sheet printed R.B ${coins(line.sourceRb)}',
+              child: const Padding(
+                padding: EdgeInsets.only(left: 4),
+                child: Icon(Icons.info_outline, size: 15, color: AppTheme.warning),
+              ),
             ),
-          ),
+        ]),
+        Text(
+          '$week · ${Formatters.percent(line.rate)}'
+          '${earned == null ? '' : ' · earns ${Formatters.signed(earned)}'}',
+          key: Key('referral-line-${line.entryId}'),
+          style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+        ),
       ]),
     );
   }

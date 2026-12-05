@@ -48,16 +48,18 @@ def test_results_are_persisted_and_readable_again(a):
 
 
 def test_non_pdf_and_empty_and_corrupt_uploads_are_rejected(a, fake_db):
-    assert a.post("/reports/upload", files={"file": ("x.txt", b"hello", "text/plain")}).status_code == 400
-    assert a.post("/reports/upload", files={"file": ("x.pdf", b"", "application/pdf")}).status_code == 400
-    bad = a.post("/reports/upload", files={"file": ("x.pdf", b"not really a pdf", "application/pdf")})
+    p = a.next_period()
+    assert a.post("/reports/upload", files={"file": ("x.txt", b"hello", "text/plain")}, data=p).status_code == 400
+    assert a.post("/reports/upload", files={"file": ("x.pdf", b"", "application/pdf")}, data=p).status_code == 400
+    bad = a.post("/reports/upload", files={"file": ("x.pdf", b"not really a pdf", "application/pdf")}, data=p)
     assert bad.status_code in (400, 422)
     assert fake_db.tables.get("reports", []) == []  # nothing was created for a bad upload
 
 
 def test_storage_failure_marks_report_failed_and_reports_502(a, fake_db):
     fake_db.storage_fails = True
-    r = a.post("/reports/upload", files={"file": ("w.pdf", build_pdf([("A", -100)]), "application/pdf")})
+    r = a.post("/reports/upload", files={"file": ("w.pdf", build_pdf([("A", -100)]), "application/pdf")},
+               data=a.next_period())
     assert r.status_code == 502
     assert fake_db.tables["reports"][0]["status"] == "failed"
 

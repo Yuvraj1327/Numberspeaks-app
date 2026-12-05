@@ -27,6 +27,7 @@ class ReferralLine(BaseModel):
     referred_client_id: Optional[str] = None
     rate: float
     referred_pl: Optional[float] = Field(None, description="The P/L the R.B was calculated on (weekly difference, or manual).")
+    adjustment: Optional[float] = Field(None, description="Earned referral bonus for this line, 2 dp: + if the referred user lost, - if they won.")
     amount_source: str = "report"
     rb: Optional[float] = Field(None, description="Calculated whole-coin R.B for this referral.")
     source_rb: Optional[float] = Field(None, description="R.B printed on the sheet for this referral, if imported.")
@@ -52,9 +53,19 @@ class BonusResult(BaseModel):
     )
     calculation_status: str = Field(
         "pending",
-        description="'pending' (not yet calculated), 'calculated', or 'invalid' "
-        "(row failed validation and was not calculated).",
+        description="'pending' (not yet calculated), 'calculated', 'invalid' "
+        "(row failed validation and was not calculated) or 'excluded' (an Admin row: kept, never calculated).",
     )
+
+    calc_basis: Optional[str] = Field(
+        None,
+        description="How the figures were produced: 'weekly_difference', 'baseline' (first report, totals saved, "
+        "zero bonus), 'first_report' (first report, bonus on the full total) or 'admin_excluded' (Level = Admin). "
+        "Null = calculated before this field existed.",
+    )
+
+    previous_report_id: Optional[str] = Field(None, description="The report the previous total was taken from.")
+    previous_report_label: Optional[str] = Field(None, description="Its week, e.g. '7-13 Sep 2026'.")
 
     # --- Calculation breakdown (all null until calculated) ---------------
     previous_report_total: Optional[float] = Field(
@@ -155,3 +166,29 @@ class RowCorrection(BaseModel):
     profit_loss: Optional[float] = None
     ptype: Optional[str] = None
     whatsapp_number: Optional[str] = None
+
+
+class CalculateBonusRequest(BaseModel):
+    """Optional body of POST /reports/{id}/calculate-bonus."""
+
+    first_report_mode: Optional[str] = Field(
+        None,
+        description="How to treat users with NO earlier report: 'baseline' (save the cumulative total, zero bonus) "
+        "or 'calculate' (apply the personal rate to the full first-report total). Required when such users exist.",
+        pattern="^(baseline|calculate)$",
+    )
+
+
+class CalculationPreview(BaseModel):
+    """What the admin must know before confirming a calculation."""
+
+    report_id: str
+    player_count: int = Field(..., description="Rows that will be calculated (valid, not Admin).")
+    admin_excluded_count: int = Field(0, description="Rows with Level = Admin: kept, never calculated.")
+    first_report_user_count: int = Field(0, description="Players with no earlier report.")
+    first_report_users: List[str] = Field(default_factory=list, description="Up to 10 of their names.")
+    needs_first_report_choice: bool = False
+    previous_report_label: Optional[str] = Field(None, description="The report differences are taken from, if any.")
+    blocked_by_report_label: Optional[str] = Field(
+        None, description="Set when the report dated just before this one is not calculated: calculate or delete it first."
+    )

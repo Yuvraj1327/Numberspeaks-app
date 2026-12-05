@@ -55,9 +55,44 @@ class ReferralEntry(BaseModel):
     source_rb: Optional[float] = Field(None, description="R.B printed on the imported sheet.")
     source_referred_pl: Optional[float] = None
     note: Optional[str] = None
+    link_id: Optional[str] = Field(None, description="Set when a standing referral link created this week's entry.")
     period_start: Optional[str] = None
     period_end: Optional[str] = None
     calculated_at: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class ReferralLinkCreate(BaseModel):
+    """A STANDING assignment: `referred_user_id` is referred by `referrer_user_id` from a week onward,
+    until the admin ends it. Each week's calculation applies it automatically."""
+
+    referrer_user_id: str
+    referred_user_id: str
+    rate: Optional[float] = Field(None, ge=0, le=1, description="Fraction. Omit for the referrer's default / your referral rate (10%).")
+    note: Optional[str] = Field(None, max_length=300)
+    from_report_id: Optional[str] = Field(
+        None, description="The first week it applies to. Omit for the latest report (earlier weeks are never rewritten)."
+    )
+
+
+class ReferralLinkUpdate(BaseModel):
+    rate: Optional[float] = Field(None, ge=0, le=1)
+    clear_rate: bool = Field(False, description="Go back to the default rate.")
+    note: Optional[str] = Field(None, max_length=300)
+
+
+class ReferralLink(BaseModel):
+    link_id: str
+    referrer_user_id: str
+    referrer_name: Optional[str] = None
+    referred_user_id: str
+    referred_name: Optional[str] = None
+    rate: Optional[float] = None
+    effective_rate: float = Field(..., description="The rate a new week would use today.")
+    note: Optional[str] = None
+    effective_from: Optional[str] = None
+    ended_from: Optional[str] = None
+    is_active: bool = True
     created_at: Optional[str] = None
 
 

@@ -33,3 +33,41 @@ The new code reads/writes those columns, so uploads and calculations fail until 
     or a value the admin enters), T.B, surplus = MAX(previous - T.B, 0), and the coins actually
     transferred - entered only by the admin (PATCH /reports/{id}/lr-ledger/{user_id}).
   * The same file content cannot be imported twice (reports.file_hash).
+
+FIRST-REPORT CHOICE + ADMIN ROWS + MANDATORY PERIOD (new)
+---------------------------------------------------------
+BEFORE deploying, run supabase/first_report_admin_schema.sql in the Supabase SQL editor (after
+weekly_difference_schema.sql). Additive and safe to re-run: adds bonus_results.calc_basis and
+calculation_history.calc_basis, and allows calculation_status = 'excluded'. Until it has been run,
+calculations fail (the new code writes those columns). Existing rows are never rewritten (calc_basis NULL = legacy).
+
+  * POST /reports/{id}/calculate-bonus takes an optional body {"first_report_mode": "baseline" | "calculate"}.
+    Users with NO earlier report need it: "baseline" saves the cumulative total and pays 0 (bonuses start
+    next report); "calculate" applies the personal rate to the full first-report total. Without a choice the
+    call returns 409 (X-Error-Code: first_report_choice_required) and changes nothing.
+    GET /reports/{id}/calculation-preview says beforehand who needs the choice.
+  * Rows with Level = Admin are kept as imported but marked 'excluded': no bonus, payable, carry-forward,
+    referral effect, history or LR ledger row.
+  * /reports/upload now REQUIRES period_start and period_end (YYYY-MM-DD, end >= start, <= 31 days, not in the
+    future). Week order comes from these dates only (legacy reports without a period fall back to upload date).
+  * Check real PDFs without touching Supabase:
+      venv/bin/python scripts/verify_weekly_pdfs.py --user 05BASU999 --mode baseline "<pdf>=<week start>" ...
+
+STANDING REFERRALS + PREVIOUS-REPORT GUARD (new)
+------------------------------------------------
+BEFORE deploying, run supabase/referral_links_schema.sql in the Supabase SQL editor (after
+first_report_admin_schema.sql). Additive and safe to re-run: new table referral_links, plus
+referral_entries.link_id and bonus_results.previous_report_id. Existing rows are never changed.
+
+  * A referral used to belong to ONE week: it had to be re-entered for every new report, otherwise the
+    referrer's Referral Bonus showed 0.00. POST /referral-links now assigns a referred user to a referrer
+    from a week onward; every upload/calculation creates that week's entry automatically (idempotent;
+    a hand-added entry for the same referred user wins). PATCH changes the rate for unsettled weeks only,
+    DELETE /referral-links/{id}?from_report_id=... ends it from that week on (settled weeks keep history).
+    Existing hand-added entries keep working for their own week; re-assign them once to make them repeat.
+  * The referral is 10% (default) of the referred user's WEEKLY difference, credited to the referrer's
+    Referral Bonus and T.B only.
+  * POST /reports/{id}/calculate-bonus now returns 409 (X-Error-Code: previous_report_not_calculated) when
+    the report dated just before is not calculated (e.g. reopened by a referral change). Before, the
+    calculation silently compared against an OLDER report. GET /reports/{id}/calculation-preview exposes it
+    (blocked_by_report_label). Each result records which week its previous total came from.

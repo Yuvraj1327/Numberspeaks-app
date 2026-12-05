@@ -2,6 +2,7 @@ import '../core/api_client.dart';
 import '../core/app_config.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
+import '../models/calculation_preview.dart';
 
 /// Talks to the /reports/{id}/calculate-bonus and /results endpoints. The
 /// bonus rules never run here — this only calls the backend and parses what
@@ -12,12 +13,22 @@ class BonusApiService {
   final ApiClient _client;
 
   /// POST /api/v1/reports/{report_id}/calculate-bonus
-  Future<BonusCalculationSummary> calculateBonus(String reportId) async {
+  ///
+  /// [firstReportMode] is how users with no earlier report are treated; the backend requires it
+  /// whenever such users exist (409 `first_report_choice_required` otherwise).
+  Future<BonusCalculationSummary> calculateBonus(String reportId, {FirstReportMode? firstReportMode}) async {
     final json = await _client.post(
       '/reports/$reportId/calculate-bonus',
+      body: firstReportMode == null ? null : {'first_report_mode': firstReportMode.wire},
       receiveTimeout: AppConfig.apiCalculateTimeout,
     );
     return BonusCalculationSummary.fromJson(json);
+  }
+
+  /// GET /api/v1/reports/{report_id}/calculation-preview
+  Future<CalculationPreview> getCalculationPreview(String reportId) async {
+    final json = await _client.get('/reports/$reportId/calculation-preview');
+    return CalculationPreview.fromJson(json);
   }
 
   /// GET /api/v1/reports/{report_id}/results

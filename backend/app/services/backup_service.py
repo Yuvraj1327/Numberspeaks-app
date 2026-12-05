@@ -40,19 +40,22 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         # weekly difference (cumulative totals) and the bonus-sheet figures
         "previous_report_total", "current_report_total", "weekly_change", "bonus_basis",
         "source_own_lb", "source_total_rb", "source_total_bonus", "import_flags",
-        "own_lb", "total_rb", "total_bonus", "calc_flags",
+        "own_lb", "total_rb", "total_bonus", "calc_flags", "calc_basis", "previous_report_id",
     ),
     "referrers": ("id", "user_id", "display_name", "notes", "default_rate", "is_active", "created_at"),
+    "referral_links": (
+        "id", "referrer_user_id", "referred_user_id", "rate", "note", "effective_from", "ended_from", "created_at",
+    ),
     "referral_entries": (
         "id", "report_id", "referrer_user_id", "referred_user_id", "rate", "manual_amount", "note",
-        "amount", "adjustment", "calculated_at", "created_at", "source_rb", "source_referred_pl", "rb_coins",
+        "amount", "adjustment", "calculated_at", "created_at", "source_rb", "source_referred_pl", "rb_coins", "link_id",
     ),
     # Append-only audit rows and the LR ledger (parents first: ledger before its history).
     "calculation_history": (
         "id", "run_id", "report_id", "bonus_result_id", "user_id", "profit_loss", "previous_report_total",
         "weekly_change", "personal_rate", "personal_adjustment", "referral_adjustment", "previous_balance",
         "final_balance", "payable_bonus", "carry_forward_balance", "own_lb", "total_rb", "total_bonus",
-        "calculated_at",
+        "calculated_at", "calc_basis",
     ),
     "lr_bonus_ledger": (
         "id", "report_id", "user_id", "previous_lr_bonus", "previous_lr_source", "total_bonus", "lr_surplus",

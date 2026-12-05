@@ -4,7 +4,7 @@ Referral Ledger (every referral entry across all weeks) and Referrers
 this is the cross-period view plus manual entry/edit/delete.
 """
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from supabase import Client
@@ -13,6 +13,9 @@ from app.api.deps import CurrentUser, assert_report_modifiable, get_current_user
 from app.schemas.referral import (
     LedgerCreate,
     ReferralEntry,
+    ReferralLink,
+    ReferralLinkCreate,
+    ReferralLinkUpdate,
     ReferralUpdate,
     Referrer,
     ReferrerIn,
@@ -90,3 +93,41 @@ def edit_referrer(
 def remove_referrer(referrer_id: str, current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
     referral_service.delete_referrer(db, current_user.id, referrer_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- standing referral assignments ----------------------------------------------------------
+
+
+@router.get("/referral-links", response_model=List[ReferralLink], summary="Standing referral assignments (referred user -> referrer)")
+def get_links(current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
+    return referral_service.list_links(db, current_user.id)
+
+
+@router.post(
+    "/referral-links",
+    response_model=ReferralLink,
+    status_code=status.HTTP_201_CREATED,
+    summary="Assign a referred user to a referrer from a week onward (applied automatically every week)",
+)
+def add_link(body: ReferralLinkCreate, current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
+    return referral_service.create_link(db, current_user.id, body)
+
+
+@router.patch("/referral-links/{link_id}", response_model=ReferralLink, summary="Change a standing referral's rate/note (unsettled weeks follow)")
+def edit_link(link_id: str, body: ReferralLinkUpdate, current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
+    return referral_service.update_link(db, current_user.id, link_id, body)
+
+
+@router.delete(
+    "/referral-links/{link_id}",
+    response_model=ReferralLink,
+    summary="End a standing referral from a week onward (settled weeks keep their history)",
+)
+def end_link(
+    link_id: str,
+    from_report_id: Optional[str] = None,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+):
+    from_report = get_report_or_404(db, current_user.id, from_report_id) if from_report_id else None
+    return referral_service.end_link(db, current_user.id, link_id, from_report)

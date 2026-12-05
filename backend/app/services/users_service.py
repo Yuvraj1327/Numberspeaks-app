@@ -180,6 +180,33 @@ def previous_state_detail(
     return state, sources, reports
 
 
+# Statuses of a report that holds data nobody has settled yet. A 'failed' report holds nothing usable.
+UNSETTLED_STATUSES = ("uploaded", "processing", "validated")
+
+
+def blocking_previous_report(db: Client, owner_id: str, report: dict) -> Optional[dict]:
+    """
+    The report dated IMMEDIATELY before `report` when it has not been calculated (still uploaded /
+    processing / validated, e.g. reopened after a referral was added) — or None when the chain is clean.
+
+    Every previous total comes from the latest earlier *completed* report. If an uncalculated report sits
+    chronologically between that one and this report, using the older figures would silently measure this
+    week against the wrong baseline (a "weekly loss" of the whole gap). Callers refuse to calculate instead
+    and tell the admin to calculate (or delete) that report first.
+    """
+    limit = report_sort_key(report)
+    earlier = [r for r in list_reports(db, owner_id) if r["id"] != report["id"] and report_sort_key(r) < limit]
+    completed = [r for r in earlier if r.get("status") == "completed"]
+    floor = max((report_sort_key(r) for r in completed), default=None)
+    pending = [
+        r
+        for r in earlier
+        if r.get("status") in UNSETTLED_STATUSES and (floor is None or report_sort_key(r) > floor)
+    ]
+    pending.sort(key=report_sort_key, reverse=True)
+    return pending[0] if pending else None
+
+
 def previous_state(
     db: Client,
     owner_id: str,
@@ -256,6 +283,7 @@ def get_history(db: Client, owner_id: str, user_id: str) -> List[HistoryEntry]:
             own_lb=_opt(r.get("own_lb")),
             total_rb=_opt(r.get("total_rb")),
             total_bonus=_opt(r.get("total_bonus")),
+            calc_basis=r.get("calc_basis"),
         )
         for r in rows
     ]
@@ -288,7 +316,7 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
         .select(
             "id, report_id, profit_loss, previous_report_total, weekly_change, bonus_basis, personal_adjustment, referral_adjustment, previous_balance, "
             "final_balance, payable_bonus, carry_forward_balance, calculated_at, whatsapp_send_status, "
-            "own_lb, total_rb, total_bonus, import_flags, calc_flags"
+            "own_lb, total_rb, total_bonus, import_flags, calc_flags, calc_basis, previous_report_id"
         )
         .eq("owner_id", owner_id)
         .eq("user_id", user_id)
@@ -335,6 +363,8 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
                 previous_report_total=_opt(r.get("previous_report_total")),
                 weekly_change=_opt(r.get("weekly_change")),
                 bonus_basis=_opt(r.get("bonus_basis")),
+                calc_basis=r.get("calc_basis"),
+                previous_report_label=week_label(reports[r["previous_report_id"]]) if r.get("previous_report_id") in reports else None,
                 personal_adjustment=num("personal_adjustment"),
                 referral_adjustment=num("referral_adjustment"),
                 previous_balance=num("previous_balance"),
@@ -353,3 +383,15 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
             )
         )
     return weeks
+
+
+def annotate_previous_source(db: Client, owner_id: str, results: list) -> list:
+    """Adds the week label of the report each result's previous total was taken from (audit)."""
+    if not any(getattr(r, "previous_report_id", None) for r in results):
+        return results
+    reports = {r["id"]: r for r in list_reports(db, owner_id)}
+    for r in results:
+        source = reports.get(r.previous_report_id) if r.previous_report_id else None
+        if source is not None:
+            r.previous_report_label = week_label(source) or source.get("file_name")
+    return results

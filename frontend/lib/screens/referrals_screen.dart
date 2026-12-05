@@ -77,7 +77,7 @@ class _ReferralsScreenState extends State<ReferralsScreen> {
   }
 
   Future<void> _add() async {
-    final added = await showDialog<ReferralEntry>(
+    final added = await showDialog<bool>(
       context: context,
       builder: (context) => _AddReferralDialog(
         reportId: widget.reportId,
@@ -99,8 +99,12 @@ class _ReferralsScreenState extends State<ReferralsScreen> {
         scrollable: true,
         title: const Text('Remove referral?'),
         content: Text(
-          '${entry.referredName ?? 'This user'} will no longer count towards '
-          '${entry.referrerName ?? 'the referrer'}.',
+          entry.isStanding
+              ? '${entry.referredName ?? 'This user'} will stop counting towards '
+                  '${entry.referrerName ?? 'the referrer'} from this week onward. Earlier weeks that were '
+                  'already calculated keep their records.'
+              : '${entry.referredName ?? 'This user'} will no longer count towards '
+                  '${entry.referrerName ?? 'the referrer'} in this week.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
@@ -166,11 +170,12 @@ class _ReferralsScreenState extends State<ReferralsScreen> {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              'Link a referred user to their referrer. The referrer gets '
+              'Assign a referred user to their referrer. The referrer gets '
               '${Formatters.percent(rate)} (your current referral rate) of the referred user\'s '
-              'result for this period: a loss adds to the referrer\'s bonus, a win deducts from it. '
-              'It is kept separate from the referrer\'s own bonus. A referred user can be linked '
-              'to one referrer per period.',
+              'WEEKLY win/loss (this week\'s total minus last week\'s): a loss adds to the referrer\'s '
+              'Referral Bonus and T.B, a win deducts from it. It is kept separate from the referrer\'s own '
+              'bonus and never changes the referred user\'s. Unless you turn it off, the assignment applies '
+              'automatically every week. A referred user can have one referrer.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -257,6 +262,13 @@ class _ReferralCard extends StatelessWidget {
                         entry.referredName ?? entry.referredUserId,
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
+                      if (entry.isStanding)
+                        const Chip(
+                          key: Key('standing-chip'),
+                          label: Text('Every week', style: TextStyle(fontSize: 11)),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                        ),
                     ],
                   ),
                 ),
@@ -274,8 +286,10 @@ class _ReferralCard extends StatelessWidget {
               children: [
                 _Fact(label: 'Rate', value: Formatters.percent(entry.rate)),
                 _Fact(
-                  label: 'Referred user result',
-                  value: entry.amount == null ? 'Not calculated yet' : Formatters.points(entry.amount!),
+                  label: entry.amount == null
+                      ? 'Referred user weekly result'
+                      : (entry.amount! < 0 ? 'Weekly loss' : (entry.amount! > 0 ? 'Weekly win' : 'Weekly result')),
+                  value: entry.amount == null ? 'Not calculated yet' : Formatters.points(entry.amount!.abs()),
                 ),
                 _Fact(
                   label: 'Referral adjustment',
@@ -344,6 +358,9 @@ class _AddReferralDialogState extends State<_AddReferralDialog> {
   BonusResult? _referred;
   bool _saving = false;
   String? _error;
+
+  /// Keep the referral for the following weeks (a standing assignment). On by default.
+  bool _everyWeek = true;
 
   @override
   void dispose() {
@@ -419,14 +436,24 @@ class _AddReferralDialogState extends State<_AddReferralDialog> {
       _error = null;
     });
     try {
-      final entry = await context.read<ReportRepository>().addReferral(
-            widget.reportId,
-            referrerUserId: referrer.userId,
-            referredUserId: referred.userId,
-            rate: rate,
-          );
+      final repo = context.read<ReportRepository>();
+      if (_everyWeek) {
+        await repo.addReferralLink(
+          widget.reportId,
+          referrerUserId: referrer.userId,
+          referredUserId: referred.userId,
+          rate: rate,
+        );
+      } else {
+        await repo.addReferral(
+          widget.reportId,
+          referrerUserId: referrer.userId,
+          referredUserId: referred.userId,
+          rate: rate,
+        );
+      }
       if (!mounted) return;
-      Navigator.of(context).pop(entry);
+      Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -468,6 +495,14 @@ class _AddReferralDialogState extends State<_AddReferralDialog> {
                   labelText: 'Rate in % (optional)',
                   hintText: 'Default ${Formatters.percent(widget.defaultRate)}',
                 ),
+              ),
+              SwitchListTile(
+                key: const Key('referral-every-week'),
+                contentPadding: EdgeInsets.zero,
+                value: _everyWeek,
+                onChanged: _saving ? null : (v) => setState(() => _everyWeek = v),
+                title: const Text('Apply every week'),
+                subtitle: const Text('Keeps this referral for the following weeks until you remove it.'),
               ),
               if (_error != null) ...[
                 const SizedBox(height: AppSpacing.sm),

@@ -18,7 +18,7 @@ row.
 
 import hashlib
 import logging
-from datetime import date
+from datetime import date, timedelta
 from typing import List, Optional
 
 from fastapi.concurrency import run_in_threadpool
@@ -31,6 +31,7 @@ from app.schemas.report import ReportSummary, UploadReportResponse
 from app.schemas.validation import ValidationSummary
 from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
+from app.services import referral_service
 from app.services.referral_service import restore_referrals, snapshot_referrals
 from app.services.pdf_extractor import PdfExtractionError, extract_records_from_pdf
 from app.services.sheet_import_service import import_sheet_referrals
@@ -111,8 +112,8 @@ def delete_one_report(
 @router.post("/upload", response_model=UploadReportResponse, summary="Upload and extract a report PDF")
 async def upload_report(
     file: UploadFile = File(..., description="The 'Party Profit Loss' PDF report"),
-    period_start: Optional[str] = Form(None, description="First day of the week, YYYY-MM-DD"),
-    period_end: Optional[str] = Form(None, description="Last day of the week, YYYY-MM-DD"),
+    period_start: Optional[str] = Form(None, description="REQUIRED. First day of the reporting week, YYYY-MM-DD"),
+    period_end: Optional[str] = Form(None, description="REQUIRED. Last day of the reporting week, YYYY-MM-DD"),
     replace: bool = Form(False, description="Deliberately replace the report already imported for this period"),
     current_user: CurrentUser = Depends(get_current_user),
     db: Client = Depends(get_db),
@@ -152,11 +153,13 @@ MAX_PERIOD_DAYS = 31
 
 
 def _parse_period(period_start: Optional[str], period_end: Optional[str]):
-    """Both dates or neither (legacy upload without a period)."""
-    if not period_start and not period_end:
-        return None, None
-    if not (period_start and period_end):
-        raise HTTPException(status_code=422, detail="Send both period_start and period_end, or neither.")
+    """The reporting period is REQUIRED. Week order (and so every previous-total / carry-forward
+    lookup) comes from these dates only — never from the file name or the upload time."""
+    if not period_start or not period_end:
+        raise HTTPException(
+            status_code=422,
+            detail="The reporting period is required: send both period_start and period_end (YYYY-MM-DD).",
+        )
     try:
         start, end = date.fromisoformat(period_start), date.fromisoformat(period_end)
     except ValueError as exc:
@@ -165,6 +168,8 @@ def _parse_period(period_start: Optional[str], period_end: Optional[str]):
         raise HTTPException(status_code=422, detail="The period end date is before its start date.")
     if (end - start).days >= MAX_PERIOD_DAYS:
         raise HTTPException(status_code=422, detail=f"A period can span at most {MAX_PERIOD_DAYS} days.")
+    if start > date.today() + timedelta(days=1):
+        raise HTTPException(status_code=422, detail="The period start date is in the future.")
     return start.isoformat(), end.isoformat()
 
 
@@ -285,6 +290,9 @@ def _extract_and_store(
             delete_report(db, owner_id, old_report)
         update_report_summary(db, owner_id, report_id, {"period_start": period_start, "period_end": period_end})
         restore_referrals(db, owner_id, report_id, kept)
+
+    # Standing referral assignments apply to the new week straight away (visible before calculating).
+    referral_service.apply_links(db, owner_id, {**report, "period_start": period_start, "period_end": period_end})
 
     return UploadReportResponse(
         report_id=report_id,

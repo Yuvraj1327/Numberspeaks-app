@@ -8,9 +8,11 @@ import '../core/app_theme.dart';
 import '../core/formatters.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
+import '../models/calculation_preview.dart';
 import '../models/validation_summary.dart';
 import '../repositories/report_repository.dart';
 import '../routing/app_routes.dart';
+import '../widgets/first_report_choice_dialog.dart';
 
 enum _Step { validating, calculating, completed, failed }
 
@@ -124,9 +126,43 @@ class _ReportProcessingScreenState extends State<ReportProcessingScreen> {
     // --- Step 2: calculate bonus ------------------------------------------
     setState(() => _step = _Step.calculating);
 
+    // Users with no earlier report: the admin chooses Baseline Only or Calculate First Report.
+    // Nothing is calculated (or assumed) until they do.
+    FirstReportMode? firstReportMode;
+    try {
+      final preview = await repo.getCalculationPreview(widget.reportId);
+      if (!mounted) return;
+      if (preview.blockedByReportLabel != null) {
+        setState(() {
+          _step = _Step.failed;
+          _failedAtStep = _Step.calculating;
+          _isTimeout = false;
+          _errorMessage = 'The report before this one (${preview.blockedByReportLabel}) has not been calculated. '
+              'Calculate it first (or delete it if it should not count), otherwise this week would be '
+              'compared with an older report.';
+        });
+        return;
+      }
+      if (preview.needsFirstReportChoice) {
+        firstReportMode = await showFirstReportChoiceDialog(context, preview);
+        if (!mounted) return;
+        if (firstReportMode == null) {
+          setState(() {
+            _step = _Step.failed;
+            _failedAtStep = _Step.calculating;
+            _isTimeout = false;
+            _errorMessage = 'Calculation not started: choose how to treat users with no previous report.';
+          });
+          return;
+        }
+      }
+    } on ApiException {
+      // The preview is a convenience; the backend still refuses to calculate without a choice (409).
+    }
+
     BonusCalculationSummary bonus;
     try {
-      bonus = await repo.calculateBonus(widget.reportId);
+      bonus = await repo.calculateBonus(widget.reportId, firstReportMode: firstReportMode);
     } on ApiException catch (e) {
       if (!mounted) return;
       // A timeout (or "busy" because our earlier request is still running)

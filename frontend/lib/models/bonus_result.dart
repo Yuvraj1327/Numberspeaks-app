@@ -8,6 +8,9 @@ class ReferralLine {
   final String? referredClientId;
   final double rate;
   final double? referredPl;
+
+  /// Earned referral bonus for this line, 2 dp: + if the referred user lost, - if they won.
+  final double? adjustment;
   final String amountSource;
   final double? rb;
   final double? sourceRb;
@@ -20,6 +23,7 @@ class ReferralLine {
     this.referredClientId,
     required this.rate,
     this.referredPl,
+    this.adjustment,
     this.amountSource = 'report',
     this.rb,
     this.sourceRb,
@@ -39,6 +43,7 @@ class ReferralLine {
       referredClientId: json['referred_client_id'] as String?,
       rate: toDouble(json['rate']),
       referredPl: toDoubleOrNull(json['referred_pl']),
+      adjustment: toDoubleOrNull(json['adjustment']),
       amountSource: json['amount_source'] as String? ?? 'report',
       rb: toDoubleOrNull(json['rb']),
       sourceRb: toDoubleOrNull(json['source_rb']),
@@ -106,9 +111,19 @@ class BonusResult {
   final double profitLoss;
   final String? ptype;
 
-  /// 'pending' (not yet calculated), 'calculated', or 'invalid' (row failed
-  /// validation and was not calculated).
+  /// 'pending' (not yet calculated), 'calculated', 'invalid' (row failed
+  /// validation and was not calculated) or 'excluded' (an Admin row: kept as
+  /// imported, never calculated).
   final String calculationStatus;
+
+  /// How the figures were produced: 'weekly_difference', 'baseline' (first
+  /// report: totals saved, zero bonus), 'first_report' (first report: bonus on
+  /// the full total), 'admin_excluded', or null for older rows.
+  final String? calcBasis;
+
+  /// The report the previous total was taken from (audit), and its week label.
+  final String? previousReportId;
+  final String? previousReportLabel;
 
   // --- Calculation breakdown (null until calculated) -------------------
 
@@ -200,6 +215,9 @@ class BonusResult {
     required this.sendError,
     required this.sentAt,
     required this.createdAt,
+    this.calcBasis,
+    this.previousReportId,
+    this.previousReportLabel,
     this.previousReportTotal,
     this.currentReportTotal,
     this.weeklyChange,
@@ -234,6 +252,24 @@ class BonusResult {
   bool get hasReferrer => referrerName != null && referrerName!.isNotEmpty;
 
   bool get isCalculated => calculationStatus == 'calculated';
+
+  /// An Admin row: its source data is shown, but it has no bonus / payable / carry-forward.
+  bool get isExcluded => calculationStatus == 'excluded';
+
+  /// First report for this client, saved as a baseline (zero bonus).
+  bool get isBaseline => calcBasis == 'baseline';
+
+  /// First report for this client, bonus calculated on the full total.
+  bool get isFirstReportCalculated => calcBasis == 'first_report';
+
+  /// A one-line explanation of how this row was treated, or null for an ordinary weekly row.
+  String? get basisNote => switch (calcBasis) {
+        'baseline' => 'Baseline report: cumulative total saved, no bonus generated. Bonuses start from the next report.',
+        'first_report' => 'First report: no previous report, so the bonus was calculated on the full total.',
+        'admin_excluded' =>
+          'Admin row: kept as imported, excluded from bonus, payable and carry-forward calculations.',
+        _ => null,
+      };
 
   /// The bonus actually owed (0 when nothing is owed or not calculated yet).
   double get payable => payableBonus ?? 0;
@@ -288,6 +324,9 @@ class BonusResult {
       profitLoss: profitLoss,
       ptype: ptype,
       calculationStatus: calculationStatus,
+      calcBasis: calcBasis,
+      previousReportId: previousReportId,
+      previousReportLabel: previousReportLabel,
       previousReportTotal: previousReportTotal,
       currentReportTotal: currentReportTotal,
       weeklyChange: weeklyChange,
@@ -338,6 +377,9 @@ class BonusResult {
       profitLoss: toDouble(json['profit_loss']),
       ptype: json['ptype'] as String?,
       calculationStatus: json['calculation_status'] as String? ?? 'pending',
+      calcBasis: json['calc_basis'] as String?,
+      previousReportId: json['previous_report_id'] as String?,
+      previousReportLabel: json['previous_report_label'] as String?,
       previousReportTotal: toDoubleOrNull(json['previous_report_total']),
       currentReportTotal: toDoubleOrNull(json['current_report_total']),
       weeklyChange: toDoubleOrNull(json['weekly_change']),

@@ -20,6 +20,9 @@ from supabase import Client
 from app.schemas.referral import (
     ReferralCreate,
     ReferralEntry,
+    ReferralLink,
+    ReferralLinkCreate,
+    ReferralLinkUpdate,
     ReferralUpdate,
     Referrer,
     ReferrerIn,
@@ -67,6 +70,7 @@ def to_entry(row: dict, names: Dict[str, str], report: Optional[dict] = None) ->
     return ReferralEntry(
         amount_source="report" if manual is None else "manual",
         note=row.get("note"),
+        link_id=row.get("link_id"),
         period_start=(report or {}).get("period_start"),
         period_end=(report or {}).get("period_end"),
         entry_id=row["id"],
@@ -140,22 +144,35 @@ def create_entry(db: Client, owner_id: str, report: dict, payload: ReferralCreat
     if rate is None:
         rate = _default_rate(db, owner_id, referrer_id)
 
+    row = _insert_entry(db, owner_id, report, referrer_id, referred_id, rate, manual, payload.note, None)
+    return to_entry(row, names, report)
+
+
+def _insert_entry(
+    db: Client,
+    owner_id: str,
+    report: dict,
+    referrer_id: str,
+    referred_id: str,
+    rate: float,
+    manual: Optional[float],
+    note: Optional[str],
+    link_id: Optional[str],
+) -> dict:
+    """The one place a referral_entries row is written (manual adds and standing links alike)."""
+    values = {
+        "owner_id": owner_id,
+        "report_id": report["id"],
+        "referrer_user_id": referrer_id,
+        "referred_user_id": referred_id,
+        "rate": rate,
+        "manual_amount": manual,
+        "note": (note or "").strip() or None,
+    }
+    if link_id:
+        values["link_id"] = link_id
     try:
-        inserted = (
-            db.table("referral_entries")
-            .insert(
-                {
-                    "owner_id": owner_id,
-                    "report_id": report_id,
-                    "referrer_user_id": referrer_id,
-                    "referred_user_id": referred_id,
-                    "rate": rate,
-                    "manual_amount": manual,
-                    "note": (payload.note or "").strip() or None,
-                }
-            )
-            .execute()
-        )
+        inserted = db.table("referral_entries").insert(values).execute()
     except Exception as exc:  # noqa: BLE001
         if is_unique_violation(exc):
             raise HTTPException(
@@ -167,9 +184,9 @@ def create_entry(db: Client, owner_id: str, report: dict, payload: ReferralCreat
     if report.get("status") == "completed":
         # The calculated numbers no longer include this entry — reopen the
         # report so it has to be recalculated before it counts as final.
-        update_report_status(db, owner_id, report_id, "processing")
+        update_report_status(db, owner_id, report["id"], "processing")
 
-    return to_entry(inserted.data[0], names, report)
+    return inserted.data[0]
 
 
 def delete_entry(db: Client, owner_id: str, report: dict, entry_id: str) -> None:
@@ -178,7 +195,7 @@ def delete_entry(db: Client, owner_id: str, report: dict, entry_id: str) -> None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referral entry not found.")
     found = (
         db.table("referral_entries")
-        .select("id")
+        .select("id, link_id")
         .eq("owner_id", owner_id)
         .eq("report_id", report_id)
         .eq("id", entry_id)
@@ -187,6 +204,13 @@ def delete_entry(db: Client, owner_id: str, report: dict, entry_id: str) -> None
     )
     if not found.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referral entry not found.")
+
+    link_id = (found.data[0] or {}).get("link_id")
+    if link_id:
+        # A standing referral would simply be re-applied at the next calculation, so removing its entry
+        # ends the link from this week onward (earlier, settled weeks keep their records).
+        end_link(db, owner_id, link_id, report)
+        return
 
     db.table("referral_entries").delete().eq("owner_id", owner_id).eq("report_id", report_id).eq(
         "id", entry_id
@@ -241,7 +265,7 @@ def update_entry(db: Client, owner_id: str, report: dict, entry_id: str, payload
 def snapshot_referrals(db: Client, owner_id: str, report_id: str) -> List[dict]:
     """What the admin entered (not the computed numbers), so a deliberate
     replace of a week's PDF doesn't lose their referral entries."""
-    keep = ("referrer_user_id", "referred_user_id", "rate", "manual_amount", "note")
+    keep = ("referrer_user_id", "referred_user_id", "rate", "manual_amount", "note", "link_id")
     return [{k: e.get(k) for k in keep} for e in fetch_entry_rows(db, owner_id, report_id)]
 
 
@@ -392,3 +416,245 @@ def annotate_results(db: Client, owner_id: str, report_id: str, results: list) -
             r.referrer_name = names.get(link["referrer_user_id"])
         r.referred_count = referred_counts.get(r.user_id, 0)
     return results
+
+
+# --- standing referral links ----------------------------------------------------------------
+#
+# A link says "B is referred by A from week X until the admin ends it". The weekly numbers still live in
+# the per-week referral_entries rows (rate, the referred user's WEEKLY P/L, adjustment): a link only creates
+# those rows, so every existing calculation, recalculation, history and carry-forward path is reused.
+
+
+def _week_start(report: dict) -> str:
+    """The date a report belongs to (its period start, or the upload date for a legacy report)."""
+    return report_sort_key(report)[0]
+
+
+def fetch_link_rows(db: Client, owner_id: str) -> List[dict]:
+    return fetch_all(
+        lambda a, b: db.table("referral_links").select("*").eq("owner_id", owner_id).order("created_at").order("id").range(a, b).execute()
+    )
+
+
+def link_applies(link: dict, report: dict) -> bool:
+    start = _week_start(report)
+    if link.get("effective_from") and start < str(link["effective_from"]):
+        return False
+    if link.get("ended_from") and start >= str(link["ended_from"]):
+        return False
+    return True
+
+
+def to_link(row: dict, names: Dict[str, str], effective_rate: float) -> ReferralLink:
+    return ReferralLink(
+        link_id=row["id"],
+        referrer_user_id=row["referrer_user_id"],
+        referrer_name=names.get(row["referrer_user_id"]),
+        referred_user_id=row["referred_user_id"],
+        referred_name=names.get(row["referred_user_id"]),
+        rate=None if row.get("rate") is None else float(row["rate"]),
+        effective_rate=effective_rate,
+        note=row.get("note"),
+        effective_from=None if not row.get("effective_from") else str(row["effective_from"]),
+        ended_from=None if not row.get("ended_from") else str(row["ended_from"]),
+        is_active=not row.get("ended_from"),
+        created_at=row.get("created_at"),
+    )
+
+
+def list_links(db: Client, owner_id: str) -> List[ReferralLink]:
+    names = all_user_names(db, owner_id)
+    return [
+        to_link(r, names, float(r["rate"]) if r.get("rate") is not None else _default_rate(db, owner_id, r["referrer_user_id"]))
+        for r in fetch_link_rows(db, owner_id)
+    ]
+
+
+def apply_links(
+    db: Client,
+    owner_id: str,
+    report: dict,
+    links: Optional[List[dict]] = None,
+    allow_completed: bool = False,
+) -> int:
+    """
+    Creates this report's per-week referral entries from the standing links that apply to its week.
+    Idempotent: a referred user who already has an entry in this report (added by hand, or by an earlier
+    run) is left exactly as is, so a manual per-week entry always wins and nothing is counted twice.
+    A settled (completed) report is never touched unless `allow_completed` (then it is reopened, as for
+    any referral change). Returns the number of entries created.
+    """
+    if report.get("status") == "completed" and not allow_completed:
+        return 0
+    links = [l for l in (links if links is not None else fetch_link_rows(db, owner_id)) if link_applies(l, report)]
+    if not links:
+        return 0
+    have = {e["referred_user_id"] for e in fetch_entry_rows(db, owner_id, report["id"])}
+    present = {r["user_id"] for r in get_bonus_results_for_report(db, owner_id, report["id"])}
+    default_rates: Dict[str, float] = {}
+    created = 0
+    for link in links:
+        referrer, referred = link["referrer_user_id"], link["referred_user_id"]
+        if referred in have or referrer not in present or referred not in present:
+            continue
+        rate = link.get("rate")
+        if rate is None:
+            if referrer not in default_rates:
+                default_rates[referrer] = _default_rate(db, owner_id, referrer)
+            rate = default_rates[referrer]
+        try:
+            _insert_entry(db, owner_id, report, referrer, referred, float(rate), None, link.get("note"), link["id"])
+        except HTTPException:
+            continue
+        have.add(referred)
+        created += 1
+    return created
+
+
+def _link_row(db: Client, owner_id: str, link_id: str) -> dict:
+    if is_valid_uuid(link_id):
+        for row in fetch_link_rows(db, owner_id):
+            if row["id"] == link_id:
+                return row
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referral link not found.")
+
+
+def _overlapping_link(db: Client, owner_id: str, referred_id: str, start: Optional[str], ignore: Optional[str] = None) -> Optional[dict]:
+    """An existing link of this referred user that still applies from `start` on (so a second referrer
+    would count the same user's result twice)."""
+    for row in fetch_link_rows(db, owner_id):
+        if row["id"] == ignore or row["referred_user_id"] != referred_id:
+            continue
+        ended = str(row["ended_from"]) if row.get("ended_from") else None
+        if ended is None or start is None or ended > start:
+            return row
+    return None
+
+
+def create_link(db: Client, owner_id: str, payload: ReferralLinkCreate) -> ReferralLink:
+    from app.api.deps import assert_report_modifiable  # local import: deps imports services
+
+    referrer_id, referred_id = payload.referrer_user_id.strip(), payload.referred_user_id.strip()
+    if not (is_valid_uuid(referrer_id) and is_valid_uuid(referred_id)):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid user id.")
+    if referrer_id == referred_id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A user cannot be their own referrer.")
+    names = all_user_names(db, owner_id)
+    for uid in (referrer_id, referred_id):
+        if uid not in names:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such user.")
+
+    reports = list_reports(db, owner_id)
+    if payload.from_report_id:
+        from_report = get_report(db, owner_id, payload.from_report_id) if is_valid_uuid(payload.from_report_id) else None
+        if from_report is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    else:
+        from_report = reports[0] if reports else None
+    start = _week_start(from_report) if from_report else None
+
+    clash = _overlapping_link(db, owner_id, referred_id, start)
+    if clash is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"'{names.get(referred_id)}' is already referred by '{names.get(clash['referrer_user_id'])}'. "
+                "Counting them for a second referrer would double count their result. End that referral first."
+            ),
+        )
+    for row in fetch_link_rows(db, owner_id):
+        if (
+            row["referrer_user_id"] == referred_id
+            and row["referred_user_id"] == referrer_id
+            and not row.get("ended_from")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"'{names.get(referrer_id)}' is already the referred user of '{names.get(referred_id)}': a referral cannot go both ways.",
+            )
+    if from_report is not None and from_report.get("status") == "completed":
+        assert_report_modifiable(db, owner_id, from_report)  # a settled week can only be reopened if it is the latest
+
+    inserted = (
+        db.table("referral_links")
+        .insert(
+            {
+                "owner_id": owner_id,
+                "referrer_user_id": referrer_id,
+                "referred_user_id": referred_id,
+                "rate": payload.rate,
+                "note": (payload.note or "").strip() or None,
+                "effective_from": start,
+            }
+        )
+        .execute()
+    )
+    link = inserted.data[0]
+    # Apply to every report from that week on that is not settled; the chosen week itself may be reopened.
+    for report in reports:
+        if not link_applies(link, report):
+            continue
+        apply_links(db, owner_id, report, [link], allow_completed=from_report is not None and report["id"] == from_report["id"])
+    rate = float(link["rate"]) if link.get("rate") is not None else _default_rate(db, owner_id, referrer_id)
+    return to_link(link, names, rate)
+
+
+def update_link(db: Client, owner_id: str, link_id: str, payload: ReferralLinkUpdate) -> ReferralLink:
+    row = _link_row(db, owner_id, link_id)
+    changes: dict = {}
+    if payload.clear_rate:
+        changes["rate"] = None
+    elif payload.rate is not None:
+        changes["rate"] = payload.rate
+    if payload.note is not None:
+        changes["note"] = payload.note.strip() or None
+    if changes:
+        db.table("referral_links").update(changes).eq("owner_id", owner_id).eq("id", link_id).execute()
+        row = _link_row(db, owner_id, link_id)
+        if "rate" in changes:
+            new_rate = float(row["rate"]) if row.get("rate") is not None else _default_rate(db, owner_id, row["referrer_user_id"])
+            # Only weeks that are not settled follow the new rate; calculated weeks keep what they were paid at.
+            for report in list_reports(db, owner_id):
+                if report.get("status") == "completed":
+                    continue
+                for e in fetch_entry_rows(db, owner_id, report["id"]):
+                    if e.get("link_id") == link_id:
+                        db.table("referral_entries").update(
+                            {"rate": new_rate, "adjustment": None, "rb_coins": None, "calculated_at": None}
+                        ).eq("owner_id", owner_id).eq("id", e["id"]).execute()
+    rate = float(row["rate"]) if row.get("rate") is not None else _default_rate(db, owner_id, row["referrer_user_id"])
+    return to_link(row, all_user_names(db, owner_id), rate)
+
+
+def end_link(db: Client, owner_id: str, link_id: str, from_report: Optional[dict] = None) -> ReferralLink:
+    """Stops a standing referral from `from_report`'s week onward (default: the latest report's week).
+    Entries of settled weeks are history and stay; unsettled weeks lose the auto-created entry. The link
+    row itself is kept (ended, not deleted)."""
+    from app.api.deps import assert_report_modifiable  # local import: deps imports services
+
+    row = _link_row(db, owner_id, link_id)
+    reports = list_reports(db, owner_id)
+    anchor = from_report or (reports[0] if reports else None)
+    start = _week_start(anchor) if anchor else (row.get("effective_from") and str(row["effective_from"]))
+    if row.get("effective_from") and start and start < str(row["effective_from"]):
+        start = str(row["effective_from"])  # never ends before it began
+    if anchor is not None and anchor.get("status") == "completed":
+        assert_report_modifiable(db, owner_id, anchor)
+    if start:
+        db.table("referral_links").update({"ended_from": start}).eq("owner_id", owner_id).eq("id", link_id).execute()
+    for report in reports:
+        if start and _week_start(report) < start:
+            continue
+        settled = report.get("status") == "completed"
+        if settled and not (anchor is not None and report["id"] == anchor["id"]):
+            continue  # history of a finished week
+        removed = False
+        for e in fetch_entry_rows(db, owner_id, report["id"]):
+            if e.get("link_id") == link_id:
+                db.table("referral_entries").delete().eq("owner_id", owner_id).eq("id", e["id"]).execute()
+                removed = True
+        if removed and settled:
+            update_report_status(db, owner_id, report["id"], "processing")
+    row = _link_row(db, owner_id, link_id)
+    rate = float(row["rate"]) if row.get("rate") is not None else _default_rate(db, owner_id, row["referrer_user_id"])
+    return to_link(row, all_user_names(db, owner_id), rate)

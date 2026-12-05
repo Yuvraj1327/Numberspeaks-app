@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
 import '../models/bonus_settings.dart';
+import '../models/calculation_preview.dart';
 import '../models/referral_entry.dart';
 import '../models/report_summary.dart';
 import '../models/upload_report_response.dart';
@@ -137,11 +138,13 @@ class ReportRepository extends ChangeNotifier {
     return summary;
   }
 
-  Future<BonusCalculationSummary> calculateBonus(String reportId) async {
-    final summary = await _bonusApi.calculateBonus(reportId);
+  Future<BonusCalculationSummary> calculateBonus(String reportId, {FirstReportMode? firstReportMode}) async {
+    final summary = await _bonusApi.calculateBonus(reportId, firstReportMode: firstReportMode);
     _changed();
     return summary;
   }
+
+  Future<CalculationPreview> getCalculationPreview(String reportId) => _bonusApi.getCalculationPreview(reportId);
 
   // --- Referrals --------------------------------------------------------
 
@@ -161,6 +164,22 @@ class ReportRepository extends ChangeNotifier {
     );
     _changed();
     return entry;
+  }
+
+  /// Assigns the referred user to the referrer from this report's week onward (a standing referral).
+  Future<void> addReferralLink(
+    String reportId, {
+    required String referrerUserId,
+    required String referredUserId,
+    double? rate,
+  }) async {
+    await _referralsApi.createLink(
+      referrerUserId: referrerUserId,
+      referredUserId: referredUserId,
+      rate: rate,
+      fromReportId: reportId,
+    );
+    _changed();
   }
 
   Future<void> removeReferral(String reportId, String entryId) async {

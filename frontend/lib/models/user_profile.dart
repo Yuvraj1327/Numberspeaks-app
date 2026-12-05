@@ -135,6 +135,12 @@ class WeekEntry {
   final double profitLoss;
   final double? previousReportTotal;
   final double? weeklyChange;
+
+  /// 'weekly_difference' | 'baseline' | 'first_report' | null (older weeks).
+  final String? calcBasis;
+
+  /// The week the previous total was taken from.
+  final String? previousReportLabel;
   final double personalAdjustment;
   final double referralAdjustment;
   final double previousBalance;
@@ -162,6 +168,8 @@ class WeekEntry {
     required this.profitLoss,
     this.previousReportTotal,
     this.weeklyChange,
+    this.calcBasis,
+    this.previousReportLabel,
     required this.personalAdjustment,
     required this.referralAdjustment,
     required this.previousBalance,
@@ -194,6 +202,8 @@ class WeekEntry {
       profitLoss: toDouble(json['profit_loss']),
       previousReportTotal: toDoubleOrNull(json['previous_report_total']),
       weeklyChange: toDoubleOrNull(json['weekly_change']),
+      calcBasis: json['calc_basis'] as String?,
+      previousReportLabel: json['previous_report_label'] as String?,
       personalAdjustment: toDouble(json['personal_adjustment']),
       referralAdjustment: toDouble(json['referral_adjustment']),
       previousBalance: toDouble(json['previous_balance']),

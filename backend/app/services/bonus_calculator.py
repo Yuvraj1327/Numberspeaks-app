@@ -42,6 +42,24 @@ DEFAULT_PERSONAL_RATE = Decimal("0.03")
 DEFAULT_REFERRAL_RATE = Decimal("0.10")
 
 
+# What to do for a user who has NO earlier report (decided by the admin, per calculation).
+FIRST_REPORT_BASELINE = "baseline"    # save the cumulative totals, generate zero bonus
+FIRST_REPORT_CALCULATE = "calculate"  # apply the personal % to the full first-report P/L
+FIRST_REPORT_MODES = (FIRST_REPORT_BASELINE, FIRST_REPORT_CALCULATE)
+
+# How a row's figures were produced (bonus_results.calc_basis).
+BASIS_WEEKLY = "weekly_difference"
+BASIS_BASELINE = "baseline"
+BASIS_FIRST_REPORT = "first_report"
+BASIS_ADMIN = "admin_excluded"
+
+
+def is_admin_level(level: object) -> bool:
+    """True for a report row whose Level is 'Admin' (any case/spacing): that row is the
+    house/admin account, not a player, so it never earns a bonus or a payable amount."""
+    return str(level or "").strip().lower() == "admin"
+
+
 def to_decimal(value: Number) -> Decimal:
     """Converts via str() so a float like 0.1 becomes Decimal('0.1'), not its
     binary expansion."""

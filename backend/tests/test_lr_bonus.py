@@ -443,9 +443,10 @@ def test_the_same_file_cannot_be_processed_twice(a):
     assert len(a.get("/reports").json()) == 1
 
 
-def test_the_same_file_without_a_period_is_also_rejected(a):
-    assert upload(a, [SHEET_1001]).status_code == 200
-    assert upload(a, [SHEET_1001]).status_code == 409
+def test_the_same_file_under_a_different_period_is_rejected_and_a_missing_period_is_422(a):
+    assert upload(a, [SHEET_1001]).status_code == 422                      # the period is mandatory now
+    assert upload(a, [SHEET_1001], W1).status_code == 200
+    assert upload(a, [SHEET_1001], W2).status_code == 409
 
 
 def test_the_same_period_is_still_rejected_and_replace_is_allowed(a):

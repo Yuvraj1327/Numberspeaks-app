@@ -1201,9 +1201,13 @@ class _ResultsBodyState extends State<_ResultsBody> {
     }
 
     final change = r.weeklyChange;
-    final changeLabel = change == null
-        ? 'Win / Loss'
-        : (change < 0 ? 'Loss This Week' : (change > 0 ? 'Win This Week' : 'No Change'));
+    final changeLabel = r.isExcluded
+        ? 'Admin (excluded)'
+        : r.isBaseline
+            ? 'Baseline (no bonus)'
+            : change == null
+                ? 'Win / Loss'
+                : (change < 0 ? 'Loss This Week' : (change > 0 ? 'Win This Week' : 'No Change'));
     final changeIcon = change == null || change == 0
         ? Icons.remove
         : (change < 0 ? Icons.trending_down : Icons.trending_up);
@@ -1272,6 +1276,10 @@ class _ResultsBodyState extends State<_ResultsBody> {
                         ),
                         if (r.isCalculated)
                           Figure.payable(r.payable, size: 19)
+                        else if (r.isExcluded)
+                          const Text('Excluded',
+                              key: Key('excluded-chip'),
+                              style: TextStyle(fontWeight: FontWeight.w700, color: AppTheme.textMuted))
                         else
                           cells[9],
                         if (carry < 0)
@@ -1309,6 +1317,13 @@ class _ResultsBodyState extends State<_ResultsBody> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (r.basisNote != null) ...[
+                          Text(r.basisNote!,
+                              key: Key('basis-note-${r.bonusResultId}'),
+                              style: const TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.blue)),
+                          const SizedBox(height: AppSpacing.sm),
+                        ],
                         Row(children: [
                           tile('Previous Total', r.previousReportTotal, cells[2]),
                           const SizedBox(width: AppSpacing.sm),

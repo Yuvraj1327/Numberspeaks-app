@@ -32,6 +32,27 @@ class ReferralsApiService {
     return ReferralEntry.fromJson(json);
   }
 
+  // --- Standing referrals (applied every week) ----------------------------
+
+  /// POST /api/v1/referral-links — assigns a referred user to a referrer from [fromReportId]'s week
+  /// onward; each week's calculation applies it automatically.
+  Future<void> createLink({
+    required String referrerUserId,
+    required String referredUserId,
+    double? rate,
+    String? fromReportId,
+  }) async {
+    await _client.post(
+      '/referral-links',
+      body: {
+        'referrer_user_id': referrerUserId,
+        'referred_user_id': referredUserId,
+        if (rate != null) 'rate': rate,
+        if (fromReportId != null) 'from_report_id': fromReportId,
+      },
+    );
+  }
+
   // --- Referral ledger (all weeks) ---------------------------------------
 
   /// GET /api/v1/referral-ledger
