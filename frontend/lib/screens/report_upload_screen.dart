@@ -271,7 +271,7 @@ class _ReportUploadScreenState extends State<ReportUploadScreen> {
                         style: Theme.of(context)
                             .textTheme
                             .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                            ?.copyWith(fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
@@ -357,7 +357,7 @@ class _ReportUploadScreenState extends State<ReportUploadScreen> {
                         style: Theme.of(context)
                             .textTheme
                             .titleMedium
-                            ?.copyWith(color: AppTheme.success, fontWeight: FontWeight.w600),
+                            ?.copyWith(color: AppTheme.success, fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(

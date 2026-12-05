@@ -135,7 +135,7 @@ class _HeaderRow extends StatelessWidget {
                     textAlign: columns[i].numeric ? TextAlign.right : TextAlign.left,
                     style: const TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       letterSpacing: 0.4,
                       color: AppTheme.textMuted,
                     ),

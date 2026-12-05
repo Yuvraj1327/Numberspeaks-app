@@ -276,7 +276,7 @@ class ReportCard extends StatelessWidget {
                     report.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
@@ -317,12 +317,12 @@ class ReportCard extends StatelessWidget {
                           Text(
                             '${report.payableUserCount} of ${report.userCount} user(s) payable',
                             style: const TextStyle(
-                                color: AppTheme.success, fontWeight: FontWeight.w700, fontSize: 13.5),
+                                color: AppTheme.success, fontWeight: FontWeight.w600, fontSize: 13.5),
                           ),
                           Text(
                             '${Formatters.rupees(report.totalPayable!)} total payable',
                             style: const TextStyle(
-                                color: AppTheme.success, fontWeight: FontWeight.w800, fontSize: 14),
+                                color: AppTheme.success, fontWeight: FontWeight.w600, fontSize: 14),
                           ),
                         ],
                       ),

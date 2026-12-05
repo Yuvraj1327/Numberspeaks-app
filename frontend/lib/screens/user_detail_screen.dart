@@ -238,7 +238,7 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
             style: Theme.of(context)
                 .textTheme
                 .titleLarge
-                ?.copyWith(fontSize: 21, fontWeight: FontWeight.w800, color: AppTheme.navy),
+                ?.copyWith(fontSize: 21, fontWeight: FontWeight.w600, color: AppTheme.navy),
           ),
           actions: [
             IconButton(
@@ -360,7 +360,7 @@ class _Section extends StatelessWidget {
                   style: Theme.of(context)
                       .textTheme
                       .titleMedium
-                      ?.copyWith(fontSize: 17, fontWeight: FontWeight.w800),
+                      ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
                 ),
               ),
               if (trailing != null)
@@ -425,7 +425,7 @@ class _PayableCard extends StatelessWidget {
                   'FINAL PAYABLE BONUS',
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     letterSpacing: 0.4,
                     color: AppTheme.textMuted,
                   ),
@@ -439,7 +439,7 @@ class _PayableCard extends StatelessWidget {
                     style: Theme.of(context)
                         .textTheme
                         .headlineMedium
-                        ?.copyWith(fontSize: 30, fontWeight: FontWeight.w800, color: color),
+                        ?.copyWith(fontSize: 30, fontWeight: FontWeight.w600, color: color),
                   ),
                 ),
                 if (calculated && carry < 0) ...[
@@ -449,7 +449,7 @@ class _PayableCard extends StatelessWidget {
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
-                        ?.copyWith(color: AppTheme.danger, fontWeight: FontWeight.w600),
+                        ?.copyWith(color: AppTheme.danger, fontWeight: FontWeight.w500),
                   ),
                 ],
               ],
@@ -520,7 +520,7 @@ class _BreakdownCard extends StatelessWidget {
               child: Text(
                 r.basisNote!,
                 key: const Key('basis-note'),
-                style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.blue, fontSize: 13),
+                style: const TextStyle(fontWeight: FontWeight.w500, color: AppTheme.blue, fontSize: 13),
               ),
             ),
           if (r.weeklyChange != null) ...[
@@ -645,7 +645,7 @@ class _BreakdownRow extends StatelessWidget {
                   label,
                   style: TextStyle(
                     fontSize: 14.5,
-                    fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: bold ? FontWeight.w600 : FontWeight.w500,
                     color: AppTheme.textStrong,
                   ),
                 ),
@@ -661,7 +661,7 @@ class _BreakdownRow extends StatelessWidget {
               value,
               textAlign: TextAlign.right,
               style: TextStyle(
-                fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+                fontWeight: bold ? FontWeight.w600 : FontWeight.w600,
                 fontSize: bold ? 16 : 14.5,
                 color: color ?? AppTheme.textStrong,
               ),
@@ -807,7 +807,7 @@ class _WhatsAppCard extends StatelessWidget {
                 child: Text(
                   number ?? 'No number saved yet',
                   style: TextStyle(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     fontSize: 15,
                     color: number == null ? AppTheme.warning : null,
                   ),
@@ -894,7 +894,7 @@ class _WeeksCard extends StatelessWidget {
           Row(children: [
             Expanded(
               child: Text(w.weekLabel == '—' ? 'Week (no dates)' : w.weekLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
             ),
             if (w.isCurrent) const TintChip(label: 'CURRENT', color: AppTheme.blue),
           ]),
@@ -971,7 +971,7 @@ class _HistoryCard extends StatelessWidget {
               'Balance: ${Formatters.signed(carry)}',
               textAlign: TextAlign.right,
               style: TextStyle(
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
                 fontSize: 13.5,
                 color: carry < 0 ? AppTheme.danger : AppTheme.textStrong,
               ),
@@ -1020,7 +1020,7 @@ class _HistoryRow extends StatelessWidget {
               e.periodStart != null
                   ? Formatters.periodLabel(e.periodStart, e.periodEnd)
                   : (e.reportFileName?.isNotEmpty == true ? e.reportFileName! : 'Report'),
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
             ),
             Text(
               Formatters.dateTime(e.calculatedAt),
@@ -1098,7 +1098,7 @@ class _MiniStat extends StatelessWidget {
             value,
             maxLines: 1,
             style: TextStyle(
-                fontWeight: FontWeight.w700, fontSize: 14, color: color ?? AppTheme.textStrong),
+                fontWeight: FontWeight.w600, fontSize: 14, color: color ?? AppTheme.textStrong),
           ),
         ),
       ],

@@ -49,7 +49,7 @@ class ScreenHeader extends StatelessWidget {
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                       fontSize: 26,
                       height: 1.15,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       color: AppTheme.textStrong,
                     ),
               ),
@@ -75,7 +75,7 @@ class SectionTitle extends StatelessWidget {
       text,
       style: Theme.of(context).textTheme.titleLarge?.copyWith(
             fontSize: 19,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w600,
             color: AppTheme.textStrong,
           ),
     );

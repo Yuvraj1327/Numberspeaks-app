@@ -276,7 +276,7 @@ class _BulkDialogState extends State<_BulkDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('${widget.targets.length} recipient(s) will be messaged.',
-            style: const TextStyle(fontWeight: FontWeight.w800)),
+            style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: AppSpacing.xs),
         Text(
           'Messages go out one at a time with a pause between them. Users who are already Sent are never '
@@ -289,7 +289,7 @@ class _BulkDialogState extends State<_BulkDialog> {
             tilePadding: EdgeInsets.zero,
             title: Text('${widget.skipped.length} skipped (no valid number / nothing to send)',
                 style: const TextStyle(
-                    color: AppTheme.warning, fontWeight: FontWeight.w700, fontSize: 13)),
+                    color: AppTheme.warning, fontWeight: FontWeight.w600, fontSize: 13)),
             children: [
               for (final s in widget.skipped)
                 ListTile(
@@ -316,7 +316,7 @@ class _BulkDialogState extends State<_BulkDialog> {
                       for (final r in widget.targets) ...[
                         Text(
                             '${r.userName} • ${r.whatsappNumber} • ${Formatters.rupees(r.payable)}',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 2),
                         Text(_messages[r.bonusResultId] ?? '',
                             style: const TextStyle(fontSize: 13)),
@@ -413,23 +413,23 @@ class _BulkDialogState extends State<_BulkDialog> {
               : interrupted
                   ? 'The run was interrupted on the server.'
                   : 'Finished: ${p.done} of $total processed',
-          style: const TextStyle(fontWeight: FontWeight.w800),
+          style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: AppSpacing.sm),
         LinearProgressIndicator(value: value),
         const SizedBox(height: AppSpacing.sm),
         Wrap(spacing: AppSpacing.md, runSpacing: AppSpacing.xs, children: [
           Text('Queued: ${p.providerQueued}',
-              style: const TextStyle(color: AppTheme.teal, fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: AppTheme.teal, fontWeight: FontWeight.w600)),
           Text('Sent: ${p.sent}',
-              style: const TextStyle(color: AppTheme.success, fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: AppTheme.success, fontWeight: FontWeight.w600)),
           Text('Failed: ${p.failed}',
-              style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w600)),
           Text('Unknown: ${p.unknown}',
-              style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w700)),
-          Text('Pending: ${p.pending}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w600)),
+          Text('Pending: ${p.pending}', style: const TextStyle(fontWeight: FontWeight.w600)),
           Text('Skipped: ${p.skipped.length}',
-              style: const TextStyle(color: Colors.black54, fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: Colors.black54, fontWeight: FontWeight.w600)),
         ]),
         if (p.problems.isNotEmpty || p.skipped.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.sm),

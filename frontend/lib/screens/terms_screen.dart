@@ -39,7 +39,7 @@ class TermsScreen extends StatelessWidget {
                     style: Theme.of(context)
                         .textTheme
                         .labelLarge
-                        ?.copyWith(color: AppTheme.warning, fontWeight: FontWeight.w600),
+                        ?.copyWith(color: AppTheme.warning, fontWeight: FontWeight.w500),
                   ),
                 ),
               ],

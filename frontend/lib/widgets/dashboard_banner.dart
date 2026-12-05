@@ -50,7 +50,7 @@ class DashboardBanner extends StatelessWidget {
                     padding: const EdgeInsets.all(20),
                     child: const Text(
                       'Win/Loss & Bonus Calculation',
-                      style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ),

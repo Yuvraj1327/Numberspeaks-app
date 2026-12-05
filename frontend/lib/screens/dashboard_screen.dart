@@ -145,7 +145,7 @@ class _DashboardTabState extends State<DashboardTab> {
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         fontSize: 21,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w600,
                         color: AppTheme.navy,
                       ),
                 ),
@@ -189,7 +189,7 @@ class _DashboardTabState extends State<DashboardTab> {
                             style: Theme.of(context)
                                 .textTheme
                                 .headlineSmall
-                                ?.copyWith(fontSize: 26, fontWeight: FontWeight.w800),
+                                ?.copyWith(fontSize: 26, fontWeight: FontWeight.w600),
                           ),
                         ),
                         const TintChip(label: 'Admin', color: AppTheme.blue),
@@ -478,7 +478,7 @@ class _ActionRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(subtitle, style: theme.textTheme.bodySmall),
               ],
@@ -527,7 +527,7 @@ class _ActionTile extends StatelessWidget {
           Text(title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
+              style: theme.textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
           Text(subtitle, style: theme.textTheme.bodySmall),
         ],
@@ -577,7 +577,7 @@ class _LatestReportCard extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     if (details.isNotEmpty)
                       Text(details,
@@ -654,7 +654,7 @@ class _SummaryTile extends StatelessWidget {
                   value,
                   maxLines: 1,
                   style: theme.textTheme.headlineSmall
-                      ?.copyWith(fontSize: valueSize, fontWeight: FontWeight.w800),
+                      ?.copyWith(fontSize: valueSize, fontWeight: FontWeight.w600),
                 ),
               ),
               const SizedBox(height: 2),

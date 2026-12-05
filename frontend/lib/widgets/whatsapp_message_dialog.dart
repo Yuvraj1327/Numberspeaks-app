@@ -236,7 +236,7 @@ class _WhatsAppMessageDialogState extends State<_WhatsAppMessageDialog> {
                 Text(
                   'A previous attempt for this user is Unknown: the message may already have been '
                   'delivered. Check WhatsApp first.',
-                  style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w600),
+                  style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w500),
                 ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -252,7 +252,7 @@ class _WhatsAppMessageDialogState extends State<_WhatsAppMessageDialog> {
                 const Text(
                   'A previous send for this user never finished, so its outcome is unknown. '
                   'Check WhatsApp before sending again.',
-                  style: TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w500),
                 ),
               ],
               const SizedBox(height: AppSpacing.md),
@@ -282,18 +282,18 @@ class _WhatsAppMessageDialogState extends State<_WhatsAppMessageDialog> {
                   SizedBox(width: AppSpacing.xs),
                   Expanded(
                     child: Text('Sending WhatsApp message...',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
+                        style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ])
               else if (_result.isQueued)
                 const Text('Accepted by No1API. Delivery is not confirmed yet.',
-                    style: TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w700))
+                    style: TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w600))
               else if (_result.isSent)
                 const Text('Success: delivery confirmed by the provider.',
-                    style: TextStyle(color: AppTheme.success, fontWeight: FontWeight.w700))
+                    style: TextStyle(color: AppTheme.success, fontWeight: FontWeight.w600))
               else if (_result.isSendFailed)
                 Text('Failed: ${_result.sendError ?? 'the provider reported a failure.'}',
-                    style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w700))
+                    style: const TextStyle(color: AppTheme.danger, fontWeight: FontWeight.w600))
               else if (_result.isSendUnknown)
                 const SizedBox.shrink()
               else
@@ -344,7 +344,7 @@ class _WhatsAppMessageDialogState extends State<_WhatsAppMessageDialog> {
           child: Text(
             value,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontWeight: FontWeight.w700, color: valueColor),
+            style: TextStyle(fontWeight: FontWeight.w600, color: valueColor),
           ),
         ),
       ],

@@ -36,7 +36,7 @@ void main() {
     ));
     expect(colorOf(tester, '-10.00'), AppTheme.danger);
     expect(colorOf(tester, '+50.00'), AppTheme.success);
-    expect(tester.widget<Text>(find.text('+50.00')).style?.fontWeight, FontWeight.w900);
+    expect(tester.widget<Text>(find.text('+50.00')).style?.fontWeight, FontWeight.w600);
     expect(find.text('—'), findsOneWidget);
   });
 

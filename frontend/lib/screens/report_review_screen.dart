@@ -144,14 +144,14 @@ class _ReportReviewScreenState extends State<ReportReviewScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     letterSpacing: 0.3,
                     color: Colors.black45,
                   )),
               Text(value,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+                  style: TextStyle(fontWeight: FontWeight.w600, color: color)),
             ],
           ),
         );
@@ -178,14 +178,14 @@ class _ReportReviewScreenState extends State<ReportReviewScreen> {
                           r.userName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         if (r.hasReferrer)
                           Text(
                             'Referred by ${r.referrerName}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.blue, fontWeight: FontWeight.w600),
+                            style: const TextStyle(fontSize: 11.5, color: AppTheme.blue, fontWeight: FontWeight.w500),
                           ),
                       ],
                     ),
@@ -291,7 +291,7 @@ class _ReportReviewScreenState extends State<ReportReviewScreen> {
                               Text(
                                 '${widget.warnings.length} warning(s) while reading the PDF',
                                 style: const TextStyle(
-                                    color: AppTheme.warning, fontWeight: FontWeight.w700),
+                                    color: AppTheme.warning, fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: AppSpacing.xs),
                               for (final warning in widget.warnings.take(5))
@@ -352,7 +352,7 @@ class _ReportReviewScreenState extends State<ReportReviewScreen> {
                             Text(
                               r.userName,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                              style: const TextStyle(fontWeight: FontWeight.w600),
                             ),
                             Text(r.level ?? '—', overflow: TextOverflow.ellipsis),
                             Figure.points(r.casinoPts),

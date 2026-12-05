@@ -67,7 +67,7 @@ class WhatsAppMenuButton extends StatelessWidget {
             Flexible(
               child: Text('WhatsApp',
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
             ),
             Icon(Icons.arrow_drop_down, color: Colors.white),
           ],

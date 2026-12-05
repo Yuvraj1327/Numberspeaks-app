@@ -158,11 +158,11 @@ class _ManualSendDialogState extends State<ManualSendDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Recipient: ${r.userName}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text('Recipient: ${r.userName}', style: const TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
             Text('WhatsApp number: ${r.whatsappNumber ?? ''}'),
             Text('Bonus: ${Formatters.rupees(r.payable)}',
-                style: const TextStyle(color: AppTheme.success, fontWeight: FontWeight.w700)),
+                style: const TextStyle(color: AppTheme.success, fontWeight: FontWeight.w600)),
             if (widget.week.isNotEmpty) Text('Week: ${widget.week}'),
             const SizedBox(height: AppSpacing.md),
             TextField(

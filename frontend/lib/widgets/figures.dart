@@ -25,7 +25,7 @@ class Figure extends StatelessWidget {
   factory Figure.profitLoss(double value, {Key? key}) => Figure._(
         value > 0 ? '+${Formatters.points(value)}' : Formatters.points(value),
         signColor(value),
-        FontWeight.w700,
+        FontWeight.w600,
         null,
         key: key,
       );
@@ -34,18 +34,18 @@ class Figure extends StatelessWidget {
   /// Null (not calculated yet) shows a dash.
   factory Figure.signed(double? value, {Key? key}) => value == null
       ? Figure._('—', Colors.black38, FontWeight.w400, null, key: key)
-      : Figure._(Formatters.signed(value), signColor(value), FontWeight.w700, null, key: key);
+      : Figure._(Formatters.signed(value), signColor(value), FontWeight.w600, null, key: key);
 
   /// The week's actual win/loss: bigger and bolder than the other figures.
   factory Figure.signedBig(double? value, {Key? key}) => value == null
       ? Figure._('—', Colors.black38, FontWeight.w400, null, key: key)
-      : Figure._(Formatters.signed(value), signColor(value), FontWeight.w900, 16, key: key);
+      : Figure._(Formatters.signed(value), signColor(value), FontWeight.w600, 16, key: key);
 
   /// A payable amount in rupees: green when above zero, muted at zero.
   factory Figure.payable(double value, {double? size, Key? key}) => Figure._(
         Formatters.rupees(value),
         value > 0 ? AppTheme.success : Colors.black45,
-        FontWeight.w800,
+        FontWeight.w600,
         size,
         key: key,
       );

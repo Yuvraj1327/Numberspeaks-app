@@ -281,7 +281,7 @@ class _ReportProcessingScreenState extends State<ReportProcessingScreen> {
                       Text(
                         _errorMessage!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: AppTheme.warning, fontWeight: FontWeight.w500),
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
@@ -353,7 +353,7 @@ class _ReportProcessingScreenState extends State<ReportProcessingScreen> {
         const SizedBox(height: AppSpacing.sm),
         Text(
           'Calculation complete',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: AppSpacing.lg),
         Card(
@@ -472,7 +472,7 @@ class _StageRow extends StatelessWidget {
               label,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                     color: state == _StageState.pending ? Colors.black45 : Colors.black87,
-                    fontWeight: state == _StageState.active ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight: state == _StageState.active ? FontWeight.w500 : FontWeight.normal,
                   ),
             ),
           ),
@@ -499,7 +499,7 @@ class _SummaryRow extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.black54)),
-              Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+              Text(value, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
             ],
           ),
         ),

@@ -49,23 +49,24 @@ class AppTheme {
       scaffoldBackgroundColor: background,
     );
 
-    // Refined type scale: bold (w700) for headings, medium/semi-bold
-    // (w500-w600) for values and labels, regular (w400) for descriptions.
+    // Refined type scale: semi-bold (w600) only for page headings and
+    // key figures, medium (w500) for titles/labels/buttons, regular (w400)
+    // for descriptions — deliberately light so text never feels heavy.
     // Every screen pulls its text styles from Theme.of(context).textTheme,
     // so this re-weights the whole app without per-screen edits.
     final textTheme = base.textTheme
         .apply(bodyColor: textStrong, displayColor: textStrong)
         .copyWith(
           headlineMedium: base.textTheme.headlineMedium?.copyWith(
-              fontSize: 26, fontWeight: FontWeight.w700, color: textStrong, letterSpacing: -0.4),
+              fontSize: 26, fontWeight: FontWeight.w600, color: textStrong, letterSpacing: -0.4),
           headlineSmall: base.textTheme.headlineSmall?.copyWith(
-              fontSize: 22, fontWeight: FontWeight.w700, color: textStrong, letterSpacing: -0.3),
+              fontSize: 22, fontWeight: FontWeight.w600, color: textStrong, letterSpacing: -0.3),
           titleLarge: base.textTheme.titleLarge?.copyWith(
-              fontSize: 19, fontWeight: FontWeight.w700, color: textStrong),
+              fontSize: 19, fontWeight: FontWeight.w600, color: textStrong),
           titleMedium: base.textTheme.titleMedium?.copyWith(
-              fontSize: 15.5, fontWeight: FontWeight.w600, color: textStrong),
+              fontSize: 15.5, fontWeight: FontWeight.w500, color: textStrong),
           titleSmall: base.textTheme.titleSmall?.copyWith(
-              fontSize: 14, fontWeight: FontWeight.w600, color: textStrong),
+              fontSize: 14, fontWeight: FontWeight.w500, color: textStrong),
           bodyLarge: base.textTheme.bodyLarge?.copyWith(
               fontSize: 15, fontWeight: FontWeight.w400, color: textStrong),
           bodyMedium: base.textTheme.bodyMedium?.copyWith(
@@ -88,7 +89,7 @@ class AppTheme {
         titleTextStyle: TextStyle(
           color: navy,
           fontSize: 19,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
         ),
         iconTheme: IconThemeData(color: navy),
       ),
@@ -106,7 +107,7 @@ class AppTheme {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            fontWeight: FontWeight.w500,
             color: selected ? navy : textMuted,
           );
         }),
@@ -121,7 +122,7 @@ class AppTheme {
           foregroundColor: Colors.white,
           minimumSize: const Size.fromHeight(52),
           elevation: 0,
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -133,7 +134,7 @@ class AppTheme {
           side: BorderSide(color: blue.withValues(alpha: 0.45), width: 1.2),
           foregroundColor: blue,
           backgroundColor: Colors.white,
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
@@ -142,7 +143,7 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: blue,
-          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontWeight: FontWeight.w500),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -189,7 +190,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         titleTextStyle: const TextStyle(
-            color: textStrong, fontSize: 18, fontWeight: FontWeight.w700),
+            color: textStrong, fontSize: 18, fontWeight: FontWeight.w600),
       ),
       dividerTheme: const DividerThemeData(space: 1, thickness: 1, color: hairline),
       listTileTheme: ListTileThemeData(

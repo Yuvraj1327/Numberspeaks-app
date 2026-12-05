@@ -19,7 +19,7 @@ class AppCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(AppSpacing.md),
     this.onTap,
-    this.radius = 20,
+    this.radius = 22,
     this.color,
   });
 
@@ -33,9 +33,9 @@ class AppCard extends StatelessWidget {
         border: Border.all(color: AppTheme.hairline),
         boxShadow: [
           BoxShadow(
-            color: AppTheme.navy.withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            color: AppTheme.navy.withValues(alpha: 0.05),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -104,7 +104,7 @@ class GradientButton extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                        color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -170,7 +170,7 @@ class SegmentedTabs extends StatelessWidget {
                         maxLines: 1,
                         style: TextStyle(
                           fontSize: 14,
-                          fontWeight: i == selected ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: i == selected ? FontWeight.w600 : FontWeight.w500,
                           color: i == selected ? AppTheme.blue : AppTheme.textStrong,
                         ),
                       ),
@@ -255,7 +255,7 @@ class TintChip extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
+              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),
         ],

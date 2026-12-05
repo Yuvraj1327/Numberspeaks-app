@@ -160,7 +160,7 @@ class _UsersScreenState extends State<UsersScreen> {
                           backgroundColor: AppTheme.surfaceMuted,
                           child: Text(
                             user.name.isNotEmpty ? user.name[0].toUpperCase() : '?',
-                            style: const TextStyle(color: AppTheme.navy, fontWeight: FontWeight.w800),
+                            style: const TextStyle(color: AppTheme.navy, fontWeight: FontWeight.w600),
                           ),
                         ),
                         const SizedBox(width: AppSpacing.sm),
@@ -186,7 +186,7 @@ class _UsersScreenState extends State<UsersScreen> {
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
-                                      ?.copyWith(color: AppTheme.danger, fontWeight: FontWeight.w600),
+                                      ?.copyWith(color: AppTheme.danger, fontWeight: FontWeight.w500),
                                 ),
                               const SizedBox(height: AppSpacing.sm),
                               UserWhatsAppButton(user: user, onChanged: () => _load(silent: true)),

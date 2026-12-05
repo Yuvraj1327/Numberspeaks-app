@@ -257,7 +257,7 @@ class _SettingsTile extends StatelessWidget {
           leading: IconBadge(icon: icon, color: iconColor ?? AppTheme.blue, size: 42),
           title: Text(title,
               style: TextStyle(
-                  color: titleColor, fontSize: 15.5, fontWeight: FontWeight.w600)),
+                  color: titleColor, fontSize: 15.5, fontWeight: FontWeight.w500)),
           subtitle: subtitle != null
               ? Text(subtitle!, style: Theme.of(context).textTheme.bodySmall)
               : null,

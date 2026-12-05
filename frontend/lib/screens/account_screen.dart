@@ -55,7 +55,7 @@ class AccountTab extends StatelessWidget {
                 child: Text(
                   initial,
                   style: const TextStyle(
-                      color: Colors.white, fontSize: 30, fontWeight: FontWeight.w700),
+                      color: Colors.white, fontSize: 30, fontWeight: FontWeight.w600),
                 ),
               ),
               const SizedBox(width: AppSpacing.md),
@@ -70,7 +70,7 @@ class AccountTab extends StatelessWidget {
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
-                          ?.copyWith(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.navy),
+                          ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: AppTheme.navy),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -181,7 +181,7 @@ class _InfoRow extends StatelessWidget {
                   value,
                   // Long values (an email, a UUID) wrap instead of overflowing.
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontSize: 15, fontWeight: FontWeight.w700, color: valueColor ?? AppTheme.navy),
+                      fontSize: 15, fontWeight: FontWeight.w600, color: valueColor ?? AppTheme.navy),
                 ),
               ],
             ),

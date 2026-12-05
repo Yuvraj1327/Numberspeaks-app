@@ -128,7 +128,7 @@ class _NavButton extends StatelessWidget {
                   maxLines: 1,
                   style: TextStyle(
                     fontSize: 11.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: color,
                   ),
                 ),

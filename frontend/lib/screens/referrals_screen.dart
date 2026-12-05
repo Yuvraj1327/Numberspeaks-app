@@ -196,7 +196,7 @@ class _ReferralsScreenState extends State<ReferralsScreen> {
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
-                        ?.copyWith(color: AppTheme.warning, fontWeight: FontWeight.w700),
+                        ?.copyWith(color: AppTheme.warning, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   OutlinedButton.icon(
@@ -322,12 +322,12 @@ class _Fact extends StatelessWidget {
           label.toUpperCase(),
           style: const TextStyle(
             fontSize: 10,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
             letterSpacing: 0.3,
             color: Colors.black45,
           ),
         ),
-        Text(value, style: TextStyle(fontWeight: FontWeight.w700, color: valueColor)),
+        Text(value, style: TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
       ],
     );
   }

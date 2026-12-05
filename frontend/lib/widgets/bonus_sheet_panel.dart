@@ -110,7 +110,7 @@ class BonusSheetPanel extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                  fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: AppTheme.textMuted),
+                  fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 0.3, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 2),
             Row(children: [
@@ -122,7 +122,7 @@ class BonusSheetPanel extends StatelessWidget {
                     value,
                     style: TextStyle(
                       fontSize: strong ? 18 : 15,
-                      fontWeight: strong ? FontWeight.w900 : FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       color: color,
                     ),
                   ),
@@ -178,7 +178,7 @@ class BonusSheetPanel extends StatelessWidget {
           childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
           title: Text(
             'Referral-wise R.B (${r.referralLines.length})',
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
           ),
           children: [for (final line in r.referralLines) _referralRow(line)],
         ),
@@ -204,11 +204,11 @@ class BonusSheetPanel extends StatelessWidget {
         Row(children: [
           Expanded(
             child: Text('R.N ${line.label}',
-                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
           ),
           Text(
             line.rb == null ? 'R.B —' : 'R.B ${coins(line.rb)}',
-            style: TextStyle(fontWeight: FontWeight.w800, color: _signColor(line.rb)),
+            style: TextStyle(fontWeight: FontWeight.w600, color: _signColor(line.rb)),
           ),
           if (differs)
             Tooltip(
@@ -244,7 +244,7 @@ class BonusSheetPanel extends StatelessWidget {
           const Row(children: [
             Icon(Icons.flag_outlined, size: 16, color: AppTheme.warning),
             SizedBox(width: 6),
-            Text('Check these', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+            Text('Check these', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
           ]),
           const SizedBox(height: 4),
           for (final f in flags)
@@ -376,7 +376,7 @@ class _LrTransferDialogState extends State<_LrTransferDialog> {
           children: [
             Text(
               'Total bonus (T.B) this week: ${BonusSheetPanel.coins(r.totalBonus)}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: AppSpacing.sm),
             TextField(

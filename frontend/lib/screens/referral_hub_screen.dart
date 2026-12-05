@@ -240,7 +240,7 @@ class _ReferralHubScreenState extends State<ReferralHubScreen> {
               child: ListTile(
                 title: Row(
                   children: [
-                    Flexible(child: Text(u.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    Flexible(child: Text(u.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
                     if (links[u.userId] != null) ...[
                       const SizedBox(width: 8),
                       _Badge(
@@ -293,7 +293,7 @@ class _ReferralHubScreenState extends State<ReferralHubScreen> {
                   child: ListTile(
                     title: Row(
                       children: [
-                        Flexible(child: Text(r.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
+                        Flexible(child: Text(r.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
                         if (!r.isActive) ...[const SizedBox(width: 8), const _Badge(text: 'Inactive', color: Colors.grey)],
                       ],
                     ),
@@ -309,7 +309,7 @@ class _ReferralHubScreenState extends State<ReferralHubScreen> {
                         Text(
                           Formatters.signed(r.totalAdjustment),
                           style: TextStyle(
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w600,
                             color: r.totalAdjustment < 0 ? AppTheme.danger : AppTheme.success,
                           ),
                         ),
@@ -368,7 +368,7 @@ class _ReferralHubScreenState extends State<ReferralHubScreen> {
                     title: Text(
                       '${e.referrerName ?? e.referrerUserId} → ${e.referredName ?? e.referredUserId}',
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
                       '${Formatters.periodLabel(e.periodStart, e.periodEnd)} • '
@@ -383,7 +383,7 @@ class _ReferralHubScreenState extends State<ReferralHubScreen> {
                         Text(
                           e.adjustment == null ? '—' : Formatters.signed(e.adjustment!),
                           style: TextStyle(
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w600,
                             color: (e.adjustment ?? 0) < 0 ? AppTheme.danger : AppTheme.success,
                           ),
                         ),
@@ -422,7 +422,7 @@ class _Badge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
-      child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+      child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
     );
   }
 }

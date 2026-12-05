@@ -43,7 +43,7 @@ class _FirstReportChoiceDialogState extends State<_FirstReportChoiceDialog> {
             n == 1
                 ? '1 user has no previous report to compare with.'
                 : '$n users have no previous report to compare with.',
-            style: const TextStyle(fontWeight: FontWeight.w600),
+            style: const TextStyle(fontWeight: FontWeight.w500),
           ),
           if (p.firstReportUsers.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -64,7 +64,7 @@ class _FirstReportChoiceDialogState extends State<_FirstReportChoiceDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Same account under a new name?', style: TextStyle(fontWeight: FontWeight.w700)),
+                  const Text('Same account under a new name?', style: TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 2),
                   for (final r in p.possibleRenames)
                     Text('${r.userName}  ←  earlier ${r.previousUserName}', style: const TextStyle(fontSize: 12.5)),
@@ -146,7 +146,7 @@ class _FirstReportChoiceDialogState extends State<_FirstReportChoiceDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 2),
                   Text(body, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted)),
                 ],
