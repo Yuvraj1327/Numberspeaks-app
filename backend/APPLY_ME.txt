@@ -71,3 +71,18 @@ referral_entries.link_id and bonus_results.previous_report_id. Existing rows are
     the report dated just before is not calculated (e.g. reopened by a referral change). Before, the
     calculation silently compared against an OLDER report. GET /reports/{id}/calculation-preview exposes it
     (blocked_by_report_label). Each result records which week its previous total came from.
+
+
+CARRY FORWARD BONUS (SURPLUS PDF)
+---------------------------------
+BEFORE deploying, run supabase/carry_forward_bonus_schema.sql in the Supabase SQL editor (after
+lr_bonus_schema.sql). Additive and safe to re-run: adds the tables carry_forward_imports (one
+versioned row per uploaded SURPLUS PDF per weekly report) and carry_forward_entries (one imported
+amount per user per import), plus triggers that make the submission record and every imported
+amount immutable. No existing table or column is altered; bonus_results is not touched.
+
+The Carry Forward Bonus is imported, read-only reference data. It is shown next to Personal Bonus,
+Referral Bonus, Previous Balance and Final Payable and is never added to or subtracted from any of
+them. Endpoints: POST /reports/{id}/carry-forward/preview, POST /reports/{id}/carry-forward,
+GET /reports/{id}/carry-forward. The 'reports' Storage bucket must exist (the PDFs are kept under
+<report_id>/carry-forward/).

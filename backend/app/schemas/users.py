@@ -88,6 +88,12 @@ class WeekEntry(BaseModel):
     previous_lr_source: Optional[str] = None
     lr_surplus: Optional[float] = None
     actual_transferred: Optional[float] = None
+    # Carry Forward Bonus (SURPLUS PDF): display/history only, never part of the figures above.
+    carry_forward_bonus_amount: Optional[float] = None
+    carry_forward_bonus_status: str = "not_uploaded"  # 'imported' | 'not_in_pdf' | 'not_uploaded'
+    carry_forward_bonus_version: Optional[int] = None
+    carry_forward_bonus_source_file: Optional[str] = None
+    carry_forward_bonus_submitted_at: Optional[str] = None
     flags: List[str] = []
 
 

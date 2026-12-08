@@ -15,6 +15,7 @@ import '../repositories/report_repository.dart';
 import '../routing/app_router.dart';
 import '../routing/app_routes.dart';
 import '../widgets/bonus_sheet_panel.dart';
+import '../widgets/carry_forward_widgets.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/grid_table.dart';
@@ -381,6 +382,18 @@ class _ReportBanner extends StatelessWidget {
                         '${Formatters.dateTime(r.uploadedAt)}',
                         style: const TextStyle(
                             fontSize: 11.5, color: AppTheme.textMuted),
+                      ),
+                      Text(
+                        r.hasCarryForward
+                            ? 'Carry Forward PDF: ${r.carryForwardFileName} (v${r.carryForwardVersion ?? 1})'
+                            : 'Carry Forward PDF: not uploaded',
+                        key: Key('switch-carry-forward-${r.reportId}'),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 11,
+                            color: r.hasCarryForward
+                                ? kCarryForwardColor
+                                : AppTheme.textMuted),
                       ),
                     ],
                   ),
@@ -1476,6 +1489,17 @@ class _ResultsBodyState extends State<_ResultsBody> {
                           const SizedBox(width: AppSpacing.sm),
                           const Spacer(),
                         ]),
+                        // Imported from the SURPLUS PDF: a separate, read-only reference figure.
+                        // It is not part of the Final Payable shown for this user.
+                        const SizedBox(height: AppSpacing.sm),
+                        CarryForwardBlock(
+                          key: Key('result-carry-forward-${r.bonusResultId}'),
+                          amount: r.carryForwardBonusAmount,
+                          status: r.carryForwardBonusStatus,
+                          version: r.carryForwardBonusVersion,
+                          sourceFile: r.carryForwardBonusSourceFile,
+                          submittedAt: r.carryForwardBonusSubmittedAt,
+                        ),
                         if (r.hasSheetBonus) ...[
                           const SizedBox(height: AppSpacing.sm + 2),
                           BonusSheetPanel(

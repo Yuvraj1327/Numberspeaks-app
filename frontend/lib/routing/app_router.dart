@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/bonus_result.dart';
+import '../screens/carry_forward_upload_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/main_shell.dart';
 import '../screens/rates_screen.dart';
@@ -31,6 +32,15 @@ class AppRouter {
 
       case AppRoutes.upload:
         return MaterialPageRoute(builder: (_) => const ReportUploadScreen(), settings: settings);
+
+      case AppRoutes.carryForward:
+        // The argument (a report id) is optional and only a starting selection: the screen still
+        // makes the admin see, and confirm, which week the SURPLUS PDF is attached to.
+        final initialId = settings.arguments is String ? settings.arguments as String : null;
+        return MaterialPageRoute(
+          builder: (_) => CarryForwardUploadScreen(initialReportId: initialId),
+          settings: settings,
+        );
 
       case AppRoutes.review:
         final args = settings.arguments;

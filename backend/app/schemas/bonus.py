@@ -119,6 +119,20 @@ class BonusResult(BaseModel):
         None, description="Coins actually transferred, entered by the admin. None = not recorded."
     )
 
+    # --- Carry Forward Bonus (SURPLUS PDF) -----------------------------------------------
+    # Imported, read-only reference data shown next to the figures above. It is NEVER part of
+    # personal / referral / previous balance / final payable. None = no value (not 0).
+    carry_forward_bonus_amount: Optional[float] = Field(
+        None, description="SURPLUS value from the imported PDF. Null when none was imported for this user."
+    )
+    carry_forward_bonus_status: str = Field(
+        "not_uploaded",
+        description="'imported', 'not_in_pdf' (a PDF is attached but this user is not in it) or 'not_uploaded'.",
+    )
+    carry_forward_bonus_version: Optional[int] = None
+    carry_forward_bonus_source_file: Optional[str] = None
+    carry_forward_bonus_submitted_at: Optional[str] = Field(None, description="ISO-8601, Asia/Kolkata offset.")
+
     # --- WhatsApp sending via No1API (latest attempt) ---------------------
     send_status: str = Field(
         "pending",

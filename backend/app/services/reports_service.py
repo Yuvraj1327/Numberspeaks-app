@@ -248,17 +248,26 @@ def delete_report(db: Client, owner_id: str, report: dict) -> bool:
     by then, and a leftover file is harmless. Returns False if that file could
     not be removed.
     """
+    from app.services.carry_forward_service import stored_file_paths  # local: it imports this module
+
     report_id = report["id"]
+    extra_files = stored_file_paths(db, owner_id, report_id)  # the week's SURPLUS PDFs (rows go by cascade)
     db.table("reports").delete().eq("owner_id", owner_id).eq("id", report_id).execute()
-    for table in ("lr_bonus_history", "lr_bonus_ledger", "calculation_history", "referral_entries", "bonus_results"):
+    for table in (
+        "carry_forward_entries", "carry_forward_imports", "lr_bonus_history", "lr_bonus_ledger",
+        "calculation_history", "referral_entries", "bonus_results",
+    ):
         db.table(table).delete().eq("owner_id", owner_id).eq("report_id", report_id).execute()
 
     file_path = report.get("file_path") or ""
     # Only ever remove a file stored under this report's own folder.
     if not file_path.startswith(f"{report_id}/"):
+        file_path = ""
+    to_remove = [p for p in [file_path, *extra_files] if p]
+    if not to_remove:
         return True
     try:
-        db.storage.from_(REPORTS_BUCKET).remove([file_path])
+        db.storage.from_(REPORTS_BUCKET).remove(to_remove)
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("Report %s deleted but its PDF could not be removed: %s", report_id, safe_error(exc))

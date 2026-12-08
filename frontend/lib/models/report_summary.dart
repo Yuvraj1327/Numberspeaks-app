@@ -20,6 +20,14 @@ class ReportSummary {
   final int payableUserCount;
   final double? totalPayable;
 
+  /// The SURPLUS (Carry Forward Bonus) PDF attached to this week, if any. Display only.
+  final String? carryForwardFileName;
+  final int? carryForwardVersion;
+
+  /// ISO-8601 with the Asia/Kolkata offset, recorded by the backend.
+  final String? carryForwardSubmittedAt;
+  final int? carryForwardMatchedCount;
+
   const ReportSummary({
     required this.reportId,
     required this.fileName,
@@ -31,7 +39,13 @@ class ReportSummary {
     required this.userCount,
     required this.payableUserCount,
     required this.totalPayable,
+    this.carryForwardFileName,
+    this.carryForwardVersion,
+    this.carryForwardSubmittedAt,
+    this.carryForwardMatchedCount,
   });
+
+  bool get hasCarryForward => carryForwardFileName != null && carryForwardFileName!.isNotEmpty;
 
   bool get isCompleted => status == 'completed';
 
@@ -54,6 +68,11 @@ class ReportSummary {
       userCount: toInt(json['user_count']),
       payableUserCount: toInt(json['payable_user_count']),
       totalPayable: toDoubleOrNull(json['total_payable']),
+      carryForwardFileName: json['carry_forward_file_name'] as String?,
+      carryForwardVersion: json['carry_forward_version'] == null ? null : toInt(json['carry_forward_version']),
+      carryForwardSubmittedAt: json['carry_forward_submitted_at'] as String?,
+      carryForwardMatchedCount:
+          json['carry_forward_matched_count'] == null ? null : toInt(json['carry_forward_matched_count']),
     );
   }
 }

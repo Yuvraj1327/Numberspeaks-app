@@ -1,5 +1,5 @@
 import '../core/formatters.dart';
-import 'bonus_result.dart' show toDouble, toDoubleOrNull;
+import 'bonus_result.dart' show toDouble, toDoubleOrNull, toInt;
 
 /// Mirrors `UserProfile` (app/schemas/users.py): a casino user (a bonus
 /// recipient — they never log in), with the WhatsApp number the admin saved
@@ -157,6 +157,15 @@ class WeekEntry {
   final String? previousLrSource;
   final double? lrSurplus;
   final double? actualTransferred;
+
+  // Carry Forward Bonus (SURPLUS PDF): imported history, never part of the figures above.
+  final double? carryForwardBonusAmount;
+
+  /// 'imported' | 'not_in_pdf' | 'not_uploaded'
+  final String carryForwardBonusStatus;
+  final int? carryForwardBonusVersion;
+  final String? carryForwardBonusSourceFile;
+  final String? carryForwardBonusSubmittedAt;
   final List<String> flags;
 
   const WeekEntry({
@@ -184,6 +193,11 @@ class WeekEntry {
     this.previousLrSource,
     this.lrSurplus,
     this.actualTransferred,
+    this.carryForwardBonusAmount,
+    this.carryForwardBonusStatus = 'not_uploaded',
+    this.carryForwardBonusVersion,
+    this.carryForwardBonusSourceFile,
+    this.carryForwardBonusSubmittedAt,
     this.flags = const [],
   });
 
@@ -218,6 +232,12 @@ class WeekEntry {
       previousLrSource: json['previous_lr_source'] as String?,
       lrSurplus: toDoubleOrNull(json['lr_surplus']),
       actualTransferred: toDoubleOrNull(json['actual_transferred']),
+      carryForwardBonusAmount: toDoubleOrNull(json['carry_forward_bonus_amount']),
+      carryForwardBonusStatus: json['carry_forward_bonus_status'] as String? ?? 'not_uploaded',
+      carryForwardBonusVersion:
+          json['carry_forward_bonus_version'] == null ? null : toInt(json['carry_forward_bonus_version']),
+      carryForwardBonusSourceFile: json['carry_forward_bonus_source_file'] as String?,
+      carryForwardBonusSubmittedAt: json['carry_forward_bonus_submitted_at'] as String?,
       flags: (json['flags'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
     );
   }

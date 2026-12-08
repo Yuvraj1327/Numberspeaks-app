@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
 import '../models/bonus_settings.dart';
+import '../models/carry_forward.dart';
 import '../models/calculation_preview.dart';
 import '../models/referral_entry.dart';
 import '../models/report_summary.dart';
@@ -95,6 +96,44 @@ class ReportRepository extends ChangeNotifier {
     _changed();
     return response;
   }
+
+  // --- Carry Forward Bonus (SURPLUS PDF): imported reference data -----------------------------
+
+  Future<CarryForwardPreview> previewCarryForward({
+    required String reportId,
+    required List<int> fileBytes,
+    required String fileName,
+    void Function(double progress)? onProgress,
+  }) =>
+      _reportsApi.previewCarryForward(
+          reportId: reportId, fileBytes: fileBytes, fileName: fileName, onProgress: onProgress);
+
+  Future<CarryForwardImportResult> importCarryForward({
+    required String reportId,
+    required List<int> fileBytes,
+    required String fileName,
+    required String expectedFileHash,
+    required bool acknowledgeSkipped,
+    bool replace = false,
+    String? replaceReason,
+    void Function(double progress)? onProgress,
+  }) async {
+    final result = await _reportsApi.importCarryForward(
+      reportId: reportId,
+      fileBytes: fileBytes,
+      fileName: fileName,
+      expectedFileHash: expectedFileHash,
+      acknowledgeSkipped: acknowledgeSkipped,
+      replace: replace,
+      replaceReason: replaceReason,
+      onProgress: onProgress,
+    );
+    // Display data only: lists reload, but nothing about the calculation is touched.
+    _changed();
+    return result;
+  }
+
+  Future<CarryForwardReportStatus> getCarryForward(String reportId) => _reportsApi.getCarryForward(reportId);
 
   /// Extracted rows (before calculation) or calculated results (after) —
   /// the same endpoint serves both.

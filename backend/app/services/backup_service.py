@@ -65,6 +65,17 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "id", "ledger_id", "report_id", "user_id", "event", "previous_lr_bonus", "total_bonus", "lr_surplus",
         "actual_transferred", "created_at",
     ),
+    # Carry Forward Bonus (SURPLUS PDF): every version with its source file info, then the imported
+    # amounts. Parent (imports) before child (entries). Display/history data only.
+    "carry_forward_imports": (
+        "id", "report_id", "version", "status", "period_start", "period_end", "file_name", "file_hash", "content_hash", "file_path",
+        "pages_processed", "parsed_count", "matched_count", "skipped_count", "total_amount", "skipped_rows",
+        "submitted_at", "submitted_timezone", "replaces_import_id", "replace_reason", "superseded_at", "created_at",
+    ),
+    "carry_forward_entries": (
+        "id", "report_id", "import_id", "user_id", "carry_forward_bonus_amount", "source_username", "source_page",
+        "created_at",
+    ),
 }
 SETTINGS_COLUMNS = ("personal_rate", "referral_rate", "whatsapp_template")
 MAX_RESTORE_ROWS = 200_000
@@ -203,12 +214,14 @@ def referrals_csv(db: Client, owner_id: str) -> str:
 
 
 def report_csv(db: Client, owner_id: str, report_id: str) -> str:
+    from app.services.carry_forward_service import annotate_carry_forward
     from app.services.lr_service import annotate_lr
     from app.services.referral_service import annotate_results
     from app.services.reports_service import get_bonus_results_for_report, to_bonus_result
 
     results = [to_bonus_result(raw) for raw in get_bonus_results_for_report(db, owner_id, report_id)]
     results = annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
+    results = annotate_carry_forward(db, owner_id, report_id, results)
 
     def blank(value):
         return "" if value is None else value
@@ -230,6 +243,10 @@ def report_csv(db: Client, owner_id: str, report_id: str) -> str:
                 blank(r.source_own_lb), blank(r.source_total_rb), blank(r.source_total_bonus),
                 blank(r.previous_lr_bonus), _text(r.previous_lr_source), blank(r.lr_surplus),
                 blank(r.actual_transferred), _text(" | ".join([*r.import_flags, *r.calc_flags])),
+                # appended: Carry Forward Bonus (SURPLUS PDF) - imported, never part of the payable figures
+                blank(r.carry_forward_bonus_amount), r.carry_forward_bonus_status,
+                blank(r.carry_forward_bonus_version), _text(r.carry_forward_bonus_source_file),
+                blank(r.carry_forward_bonus_submitted_at),
             ]
         )
     return _csv(
@@ -238,6 +255,7 @@ def report_csv(db: Client, owner_id: str, report_id: str) -> str:
          "client_id", "previous_report_total", "current_report_total", "weekly_change", "bonus_basis",
          "personal_rate_used", "own_lb", "referral_rb", "total_rb", "total_bonus", "sheet_own_lb",
          "sheet_total_rb", "sheet_total_bonus", "previous_lr_bonus", "previous_lr_source", "lr_surplus",
-         "actual_transferred", "flags"],
+         "actual_transferred", "flags", "carry_forward_bonus_amount", "carry_forward_bonus_status",
+         "carry_forward_bonus_version", "carry_forward_bonus_source_file", "carry_forward_bonus_submitted_at"],
         rows,
     )

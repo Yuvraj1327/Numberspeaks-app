@@ -43,6 +43,9 @@ UNIQUES: Dict[str, List[Any]] = {
     "bonus_settings": [(("owner_id",), None)],
     "lr_bonus_ledger": [(("owner_id", "report_id", "user_id"), None)],
     "referrers": [(("owner_id", "user_id"), None)],
+    # mirrors cf_import_one_version, cf_import_one_active (partial) and cf_entry_one_per_import
+    "carry_forward_imports": [(("report_id", "version"), None), (("report_id",), lambda r: r.get("status") == "active")],
+    "carry_forward_entries": [(("import_id", "user_id"), None)],
     # mirrors uq_whatsapp_sends_one_active (partial: only the in-flight 'sending' row)
     "whatsapp_sends": [(("bonus_result_id",), lambda r: r.get("status") == "sending")],
 }
@@ -61,6 +64,8 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
     "referral_entries": {"amount": None, "adjustment": None, "calculated_at": None},
     "referrers": {"display_name": None, "notes": None, "default_rate": None, "is_active": True},
     "calculation_history": {},
+    "carry_forward_imports": {"status": "pending", "skipped_rows": [], "file_path": None, "replaces_import_id": None,
+                              "replace_reason": None, "superseded_at": None},
     "whatsapp_initiations": {},
     "whatsapp_sends": {"provider_message_id": None, "provider_status": None, "error_message": None, "batch_id": None},
     "whatsapp_batches": {"skipped": [], "finished_at": None},

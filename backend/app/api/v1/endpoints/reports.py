@@ -31,7 +31,7 @@ from app.schemas.report import ReportSummary, UploadReportResponse
 from app.schemas.validation import ValidationSummary
 from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
-from app.services import referral_service
+from app.services import carry_forward_service, referral_service
 from app.services.referral_service import restore_referrals, snapshot_referrals
 from app.services.pdf_extractor import PdfExtractionError, extract_records_from_pdf
 from app.services.sheet_import_service import import_sheet_referrals
@@ -62,12 +62,23 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB.
 
 
+def _with_carry_forward(summary: ReportSummary, active: Optional[dict]) -> ReportSummary:
+    """Shows the attached SURPLUS PDF next to the main report's file name (display only)."""
+    if active is not None:
+        summary.carry_forward_file_name = active["file_name"]
+        summary.carry_forward_version = active["version"]
+        summary.carry_forward_submitted_at = carry_forward_service.to_ist_iso(active.get("submitted_at"))
+        summary.carry_forward_matched_count = active.get("matched_count")
+    return summary
+
+
 @router.get("", response_model=List[ReportSummary], summary="List this admin's reports (history), newest first")
 def list_my_reports(
     current_user: CurrentUser = Depends(get_current_user),
     db: Client = Depends(get_db),
 ) -> List[ReportSummary]:
-    return [to_report_summary(row) for row in list_reports(db, current_user.id)]
+    carry = carry_forward_service.active_imports_by_report(db, current_user.id)  # one query for all weeks
+    return [_with_carry_forward(to_report_summary(row), carry.get(row["id"])) for row in list_reports(db, current_user.id)]
 
 
 @router.get("/{report_id}", response_model=ReportSummary, summary="Get one report")
@@ -76,7 +87,10 @@ def get_one_report(
     current_user: CurrentUser = Depends(get_current_user),
     db: Client = Depends(get_db),
 ) -> ReportSummary:
-    return to_report_summary(get_report_or_404(db, current_user.id, report_id))
+    report = get_report_or_404(db, current_user.id, report_id)
+    return _with_carry_forward(
+        to_report_summary(report), carry_forward_service.active_import(db, current_user.id, report_id)
+    )
 
 
 @router.delete(
@@ -290,6 +304,9 @@ def _extract_and_store(
     if old_report is not None:
         kept = snapshot_referrals(db, owner_id, old_report["id"])
         with report_busy_guard(old_report["id"], "replacement"):
+            # The week's Carry Forward (SURPLUS) history moves to the replacing report instead of
+            # being deleted with the old row.
+            carry_forward_service.reattach_to_report(db, owner_id, old_report["id"], report_id)
             delete_report(db, owner_id, old_report)
         update_report_summary(db, owner_id, report_id, {"period_start": period_start, "period_end": period_end})
         restore_referrals(db, owner_id, report_id, kept)

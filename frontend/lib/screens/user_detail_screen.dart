@@ -11,6 +11,7 @@ import '../routing/app_router.dart';
 import '../routing/app_routes.dart';
 import 'report_review_screen.dart' show EditRowSheet;
 import '../widgets/bonus_sheet_panel.dart';
+import '../widgets/carry_forward_widgets.dart';
 import '../widgets/figures.dart';
 import '../widgets/ui_kit.dart';
 import '../widgets/whatsapp_message_dialog.dart';
@@ -593,6 +594,17 @@ class _BreakdownCard extends StatelessWidget {
             note: 'A negative final balance moves to the next period',
             isLast: true,
           ),
+          // Imported from the SURPLUS PDF. Kept apart from, and after, the balance above because
+          // it is reference data: it is not part of the final balance, payable or carried forward.
+          const SizedBox(height: AppSpacing.sm + 2),
+          CarryForwardBlock(
+            key: const Key('detail-carry-forward'),
+            amount: r.carryForwardBonusAmount,
+            status: r.carryForwardBonusStatus,
+            version: r.carryForwardBonusVersion,
+            sourceFile: r.carryForwardBonusSourceFile,
+            submittedAt: r.carryForwardBonusSubmittedAt,
+          ),
         ],
       ),
     );
@@ -931,6 +943,16 @@ class _WeeksCard extends StatelessWidget {
                     color: w.actualTransferred == null ? null : AppTheme.blue),
               ],
             ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          CarryForwardBlock(
+            key: Key('week-carry-forward-${w.reportId}'),
+            amount: w.carryForwardBonusAmount,
+            status: w.carryForwardBonusStatus,
+            version: w.carryForwardBonusVersion,
+            sourceFile: w.carryForwardBonusSourceFile,
+            submittedAt: w.carryForwardBonusSubmittedAt,
+            compact: true,
           ),
           if (w.flags.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xs),

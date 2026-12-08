@@ -30,6 +30,7 @@ from app.services.bonus_service import (
     split_players,
 )
 from app.services import referral_service
+from app.services.carry_forward_service import annotate_carry_forward
 from app.services.lr_service import annotate_lr
 from app.services.referral_service import annotate_results
 from app.schemas.validation import InvalidRecord
@@ -187,8 +188,13 @@ def _calculate(db: Client, owner_id: str, report_id: str, first_report_mode: Opt
         failed_count=len(errors),
         total_payable=total_payable,
         payable_user_count=payable_count,
-        results=annotate_previous_source(
-            db, owner_id, annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
+        results=annotate_carry_forward(  # display only, applied AFTER the calculation above
+            db,
+            owner_id,
+            report_id,
+            annotate_previous_source(
+                db, owner_id, annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
+            ),
         ),
         errors=errors,
     )
@@ -207,7 +213,12 @@ def get_report_results(
     get_report_or_404(db, current_user.id, report_id)
     rows = get_bonus_results_for_report(db, current_user.id, report_id)
     results = annotate_results(db, current_user.id, report_id, [to_bonus_result(row) for row in rows])
-    return annotate_previous_source(db, current_user.id, annotate_lr(db, current_user.id, report_id, results))
+    return annotate_carry_forward(
+        db,
+        current_user.id,
+        report_id,
+        annotate_previous_source(db, current_user.id, annotate_lr(db, current_user.id, report_id, results)),
+    )
 
 
 @router.get(
@@ -229,4 +240,9 @@ def get_user_result(
             detail=f"No bonus result found for user {user_id} on report {report_id}",
         )
     results = annotate_results(db, current_user.id, report_id, [to_bonus_result(row)])
-    return annotate_previous_source(db, current_user.id, annotate_lr(db, current_user.id, report_id, results))[0]
+    return annotate_carry_forward(
+        db,
+        current_user.id,
+        report_id,
+        annotate_previous_source(db, current_user.id, annotate_lr(db, current_user.id, report_id, results)),
+    )[0]

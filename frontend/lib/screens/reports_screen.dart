@@ -10,6 +10,8 @@ import '../models/report_status.dart';
 import '../models/report_summary.dart';
 import '../repositories/report_repository.dart';
 import '../routing/app_routes.dart';
+import '../models/carry_forward.dart' show formatIst;
+import '../widgets/carry_forward_widgets.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
@@ -161,6 +163,12 @@ class _ReportsTabState extends State<ReportsTab> {
     if (mounted) _load(silent: true);
   }
 
+  /// Opens the Carry Forward (SURPLUS PDF) upload. [reportId] is only a starting selection.
+  Future<void> _openCarryForward([String? reportId]) async {
+    await Navigator.of(context).pushNamed(AppRoutes.carryForward, arguments: reportId);
+    if (mounted) _load(silent: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _visibleReports;
@@ -177,6 +185,18 @@ class _ReportsTabState extends State<ReportsTab> {
             onPressed: _openUpload,
             icon: Icons.upload_file_outlined,
             label: 'Upload Report',
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          OutlinedButton.icon(
+            key: const Key('carry-forward-button'),
+            onPressed: () => _openCarryForward(),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: kCarryForwardColor,
+              side: BorderSide(color: kCarryForwardColor.withValues(alpha: 0.5)),
+              minimumSize: const Size.fromHeight(48),
+            ),
+            icon: const Icon(Icons.history_edu_outlined),
+            label: const Text('Carry Forward Bonus'),
           ),
           const SizedBox(height: AppSpacing.md),
           SegmentedTabs(
@@ -221,6 +241,7 @@ class _ReportsTabState extends State<ReportsTab> {
                     report: report,
                     deleting: _deleting.contains(report.reportId),
                     onDelete: () => _confirmDelete(report),
+                    onCarryForward: () => _openCarryForward(report.reportId),
                   ),
               ];
               if (columns == 1) return Column(children: cards);
@@ -254,7 +275,87 @@ class ReportCard extends StatelessWidget {
   final VoidCallback? onDelete;
   final bool deleting;
 
-  const ReportCard({super.key, required this.report, this.onDelete, this.deleting = false});
+  /// When set (Reports tab), the card offers to attach / replace this week's SURPLUS PDF.
+  final VoidCallback? onCarryForward;
+
+  const ReportCard(
+      {super.key, required this.report, this.onDelete, this.deleting = false, this.onCarryForward});
+
+  /// Both PDFs of the week with their upload status: the main Win/Loss report and the SURPLUS
+  /// (Carry Forward Bonus) PDF, which is separate and optional.
+  Widget _filesBlock(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Container(
+      key: Key('report-files-${report.reportId}'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceMuted.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.picture_as_pdf_outlined, size: 16, color: AppTheme.blue),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Weekly report: ${report.fileName.isEmpty ? '—' : report.fileName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: small?.copyWith(fontWeight: FontWeight.w500),
+              ),
+            ),
+            Text('Uploaded', style: small?.copyWith(color: AppTheme.success, fontWeight: FontWeight.w600)),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            const Icon(Icons.history_edu_outlined, size: 16, color: kCarryForwardColor),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                report.hasCarryForward
+                    ? 'Carry Forward PDF: ${report.carryForwardFileName}'
+                    : 'Carry Forward PDF: not uploaded',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: small?.copyWith(fontWeight: FontWeight.w500),
+              ),
+            ),
+            Text(
+              report.hasCarryForward ? 'Uploaded' : 'Not uploaded',
+              style: small?.copyWith(
+                  color: report.hasCarryForward ? AppTheme.success : AppTheme.textMuted, fontWeight: FontWeight.w600),
+            ),
+          ]),
+          if (report.hasCarryForward)
+            Padding(
+              padding: const EdgeInsets.only(left: 22, top: 2),
+              child: Text(
+                'Version ${report.carryForwardVersion ?? 1}  •  ${report.carryForwardMatchedCount ?? 0} user(s)  •  '
+                'submitted ${formatIst(report.carryForwardSubmittedAt)}',
+                style: small?.copyWith(color: AppTheme.textMuted, fontSize: 11.5),
+              ),
+            ),
+          if (onCarryForward != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: Key('carry-forward-card-${report.reportId}'),
+                onPressed: deleting ? null : onCarryForward,
+                style: TextButton.styleFrom(
+                  foregroundColor: kCarryForwardColor,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 32),
+                ),
+                child: Text(report.hasCarryForward ? 'Replace Carry Forward PDF' : 'Attach Carry Forward PDF'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +397,8 @@ class ReportCard extends StatelessWidget {
                 ],
               ],
             ),
+            const SizedBox(height: AppSpacing.sm),
+            _filesBlock(context),
             if (report.isCompleted && report.totalPayable != null) ...[
               const SizedBox(height: AppSpacing.sm + 2),
               Container(

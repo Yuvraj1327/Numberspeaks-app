@@ -80,3 +80,8 @@ class ReportSummary(BaseModel):
     user_count: Optional[int] = None
     payable_user_count: Optional[int] = None
     total_payable: Optional[float] = None
+    # The SURPLUS (Carry Forward Bonus) PDF attached to this week, if any. Display only.
+    carry_forward_file_name: Optional[str] = None
+    carry_forward_version: Optional[int] = None
+    carry_forward_submitted_at: Optional[str] = None
+    carry_forward_matched_count: Optional[int] = None

@@ -339,9 +339,13 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
             .execute()
         )
     }
+    from app.services.carry_forward_service import to_ist_iso, user_week_amounts  # local: it imports this module
+
+    carry_forward = user_week_amounts(db, owner_id, user_id)  # display only; never feeds the figures below
     weeks: List[WeekEntry] = []
     for i, r in enumerate(rows):
         rep = reports[r["report_id"]]
+        cf = carry_forward.get(r["report_id"])
 
         def num(key: str) -> float:
             return float(r.get(key) or 0)
@@ -379,6 +383,11 @@ def get_weeks(db: Client, owner_id: str, user_id: str) -> List[WeekEntry]:
                 previous_lr_source=lr.get("previous_lr_source"),
                 lr_surplus=_opt(lr.get("lr_surplus")),
                 actual_transferred=_opt(lr.get("actual_transferred")),
+                carry_forward_bonus_amount=cf["amount"] if cf else None,
+                carry_forward_bonus_status=("not_uploaded" if cf is None else "imported" if cf["amount"] is not None else "not_in_pdf"),
+                carry_forward_bonus_version=cf["import"]["version"] if cf else None,
+                carry_forward_bonus_source_file=cf["import"]["file_name"] if cf else None,
+                carry_forward_bonus_submitted_at=to_ist_iso(cf["import"].get("submitted_at")) if cf else None,
                 flags=[*(r.get("import_flags") or []), *(r.get("calc_flags") or [])],
             )
         )

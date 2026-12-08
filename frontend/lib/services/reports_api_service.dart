@@ -1,5 +1,6 @@
 import '../core/api_client.dart';
 import '../models/bonus_result.dart';
+import '../models/carry_forward.dart';
 import '../models/report_summary.dart';
 import '../models/upload_report_response.dart';
 import '../models/validation_summary.dart';
@@ -50,6 +51,58 @@ class ReportsApiService {
       onProgress: onProgress,
     );
     return UploadReportResponse.fromJson(json);
+  }
+
+  // --- Carry Forward Bonus (SURPLUS PDF) ----------------------------------------------------
+  // The target week is always part of the URL: nothing is attached to "the latest report".
+  // There is no call that sends an amount; values only ever come from the PDF.
+
+  /// POST /reports/{id}/carry-forward/preview — reads and validates the PDF, saves nothing.
+  Future<CarryForwardPreview> previewCarryForward({
+    required String reportId,
+    required List<int> fileBytes,
+    required String fileName,
+    void Function(double progress)? onProgress,
+  }) async {
+    final json = await _client.uploadPdf(
+      '/reports/$reportId/carry-forward/preview',
+      fileBytes: fileBytes,
+      fileName: fileName,
+      onProgress: onProgress,
+    );
+    return CarryForwardPreview.fromJson(json);
+  }
+
+  /// POST /reports/{id}/carry-forward — confirms the import of the previewed PDF.
+  Future<CarryForwardImportResult> importCarryForward({
+    required String reportId,
+    required List<int> fileBytes,
+    required String fileName,
+    required String expectedFileHash,
+    required bool acknowledgeSkipped,
+    bool replace = false,
+    String? replaceReason,
+    void Function(double progress)? onProgress,
+  }) async {
+    final json = await _client.uploadPdf(
+      '/reports/$reportId/carry-forward',
+      fileBytes: fileBytes,
+      fileName: fileName,
+      fields: {
+        'expected_file_hash': expectedFileHash,
+        'acknowledge_skipped': acknowledgeSkipped ? 'true' : 'false',
+        if (replace) 'replace': 'true',
+        if (replace && replaceReason != null) 'replace_reason': replaceReason,
+      },
+      onProgress: onProgress,
+    );
+    return CarryForwardImportResult.fromJson(json);
+  }
+
+  /// GET /reports/{id}/carry-forward — the active PDF of a week and its earlier versions.
+  Future<CarryForwardReportStatus> getCarryForward(String reportId) async {
+    final json = await _client.get('/reports/$reportId/carry-forward');
+    return CarryForwardReportStatus.fromJson(json);
   }
 
   /// PATCH /api/v1/reports/{report_id}/rows/{bonus_result_id} — corrects a

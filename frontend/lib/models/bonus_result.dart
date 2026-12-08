@@ -190,6 +190,21 @@ class BonusResult {
   /// Coins actually transferred, entered by the admin. Null = not recorded yet.
   final double? actualTransferred;
 
+  // --- Carry Forward Bonus (SURPLUS PDF): imported reference data, read-only ---
+  // Shown next to the figures above but NEVER part of personal / referral / previous balance /
+  // final payable. Null amount = no value (never 0).
+
+  /// The SURPLUS value from the imported PDF; null when none was imported for this user.
+  final double? carryForwardBonusAmount;
+
+  /// 'imported', 'not_in_pdf' (a PDF is attached but this user is not in it) or 'not_uploaded'.
+  final String carryForwardBonusStatus;
+  final int? carryForwardBonusVersion;
+  final String? carryForwardBonusSourceFile;
+
+  /// ISO-8601 with the Asia/Kolkata offset.
+  final String? carryForwardBonusSubmittedAt;
+
   const BonusResult({
     required this.bonusResultId,
     required this.reportId,
@@ -239,6 +254,11 @@ class BonusResult {
     this.previousLrSource,
     this.lrSurplus,
     this.actualTransferred,
+    this.carryForwardBonusAmount,
+    this.carryForwardBonusStatus = 'not_uploaded',
+    this.carryForwardBonusVersion,
+    this.carryForwardBonusSourceFile,
+    this.carryForwardBonusSubmittedAt,
   });
 
   /// This week has bonus-sheet figures (a calculation produced T.B).
@@ -360,6 +380,11 @@ class BonusResult {
       previousLrSource: previousLrSource ?? this.previousLrSource,
       lrSurplus: lrSurplus ?? this.lrSurplus,
       actualTransferred: clearActualTransferred ? null : (actualTransferred ?? this.actualTransferred),
+      carryForwardBonusAmount: carryForwardBonusAmount,
+      carryForwardBonusStatus: carryForwardBonusStatus,
+      carryForwardBonusVersion: carryForwardBonusVersion,
+      carryForwardBonusSourceFile: carryForwardBonusSourceFile,
+      carryForwardBonusSubmittedAt: carryForwardBonusSubmittedAt,
     );
   }
 
@@ -415,6 +440,12 @@ class BonusResult {
       previousLrSource: json['previous_lr_source'] as String?,
       lrSurplus: toDoubleOrNull(json['lr_surplus']),
       actualTransferred: toDoubleOrNull(json['actual_transferred']),
+      carryForwardBonusAmount: toDoubleOrNull(json['carry_forward_bonus_amount']),
+      carryForwardBonusStatus: json['carry_forward_bonus_status'] as String? ?? 'not_uploaded',
+      carryForwardBonusVersion:
+          json['carry_forward_bonus_version'] == null ? null : toInt(json['carry_forward_bonus_version']),
+      carryForwardBonusSourceFile: json['carry_forward_bonus_source_file'] as String?,
+      carryForwardBonusSubmittedAt: json['carry_forward_bonus_submitted_at'] as String?,
     );
   }
 }
