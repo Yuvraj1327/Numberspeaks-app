@@ -86,3 +86,11 @@ Referral Bonus, Previous Balance and Final Payable and is never added to or subt
 them. Endpoints: POST /reports/{id}/carry-forward/preview, POST /reports/{id}/carry-forward,
 GET /reports/{id}/carry-forward. The 'reports' Storage bucket must exist (the PDFs are kept under
 <report_id>/carry-forward/).
+
+----------------------------------------------------------------------
+EDIT WEEK DATES (report_period_edits)
+----------------------------------------------------------------------
+Run supabase/report_period_edits_schema.sql in the Supabase SQL editor (after
+carry_forward_bonus_schema.sql), BEFORE deploying the backend. Additive and safe to re-run:
+it only adds the append-only audit table report_period_edits.
+Endpoint: PATCH /api/v1/reports/{report_id}/period  {"period_start": "...", "period_end": "..."}

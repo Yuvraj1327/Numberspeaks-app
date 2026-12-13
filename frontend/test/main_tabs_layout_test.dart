@@ -450,7 +450,8 @@ void main() {
   });
 
   testWidgets('reports tab filters by All / Completed / Processing', (tester) async {
-    tester.view.physicalSize = const Size(390, 1600);
+    // Tall enough for all three cards now that each one has a "View User Table" line on a phone.
+    tester.view.physicalSize = const Size(390, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(1));

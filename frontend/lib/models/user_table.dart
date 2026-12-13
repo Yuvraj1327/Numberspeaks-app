@@ -1,0 +1,349 @@
+import 'bonus_result.dart' show toDoubleOrNull;
+
+/// The User-wise Report Table of ONE weekly report (RM REPORT layout). Mirrors app/schemas/user_table.py.
+///
+/// Everything is read-only reference data. Missing values stay null — they are never shown as 0.
+
+class UserTableColumnInfo {
+  final String key;
+  final String label;
+
+  /// False when the app has no defined source for the column (it is shown, but blank).
+  final bool available;
+  final String? source;
+
+  const UserTableColumnInfo(
+      {required this.key,
+      required this.label,
+      required this.available,
+      this.source});
+
+  factory UserTableColumnInfo.fromJson(Map<String, dynamic> json) =>
+      UserTableColumnInfo(
+        key: json['key'] as String? ?? '',
+        label: json['label'] as String? ?? '',
+        available: json['available'] as bool? ?? false,
+        source: json['source'] as String?,
+      );
+}
+
+class UserTableRow {
+  final String userId;
+  final String username;
+  final String? clientId;
+  final double? surplusBonus;
+
+  /// 'imported' | 'not_in_pdf' | 'not_uploaded'
+  final String surplusStatus;
+  final double? weeklyPl;
+  final double? transferredBonus;
+
+  const UserTableRow({
+    required this.userId,
+    required this.username,
+    this.clientId,
+    this.surplusBonus,
+    this.surplusStatus = 'not_uploaded',
+    this.weeklyPl,
+    this.transferredBonus,
+  });
+
+  factory UserTableRow.fromJson(Map<String, dynamic> json) => UserTableRow(
+        userId: json['user_id'] as String? ?? '',
+        username: json['username'] as String? ?? '',
+        clientId: json['client_id'] as String?,
+        surplusBonus: toDoubleOrNull(json['surplus_bonus']),
+        surplusStatus: json['surplus_status'] as String? ?? 'not_uploaded',
+        weeklyPl: toDoubleOrNull(json['weekly_pl']),
+        transferredBonus: toDoubleOrNull(json['transferred_bonus']),
+      );
+}
+
+class UserTableData {
+  final String reportId;
+  final String? weekLabel;
+  final String? periodStart;
+  final String? periodEnd;
+  final String fileName;
+  final String status;
+  final String? carryForwardFileName;
+  final List<UserTableColumnInfo> columns;
+  final List<UserTableRow> rows;
+
+  const UserTableData({
+    required this.reportId,
+    required this.weekLabel,
+    required this.periodStart,
+    required this.periodEnd,
+    required this.fileName,
+    required this.status,
+    required this.carryForwardFileName,
+    required this.columns,
+    required this.rows,
+  });
+
+  factory UserTableData.fromJson(Map<String, dynamic> json) => UserTableData(
+        reportId: json['report_id'] as String? ?? '',
+        weekLabel: json['week_label'] as String?,
+        periodStart: json['period_start'] as String?,
+        periodEnd: json['period_end'] as String?,
+        fileName: json['file_name'] as String? ?? '',
+        status: json['status'] as String? ?? '',
+        carryForwardFileName: json['carry_forward_file_name'] as String?,
+        columns: (json['columns'] as List<dynamic>? ?? [])
+            .map((e) => UserTableColumnInfo.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        rows: (json['rows'] as List<dynamic>? ?? [])
+            .map((e) => UserTableRow.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+
+  /// The column info for [key] (e.g. to explain why a column is blank).
+  UserTableColumnInfo? column(String key) {
+    for (final c in columns) {
+      if (c.key == key) return c;
+    }
+    return null;
+  }
+}
+
+/// Sums over a set of rows. A missing value is not counted (and never counted as 0).
+class UserTableTotals {
+  final int users;
+  final double surplus;
+  final int surplusCount;
+  final double weeklyPl;
+  final int weeklyPlCount;
+  final double transferred;
+  final int transferredCount;
+
+  const UserTableTotals({
+    required this.users,
+    required this.surplus,
+    required this.surplusCount,
+    required this.weeklyPl,
+    required this.weeklyPlCount,
+    required this.transferred,
+    required this.transferredCount,
+  });
+
+  factory UserTableTotals.of(Iterable<UserTableRow> rows) {
+    var users = 0, surplusN = 0, plN = 0, sentN = 0;
+    var surplus = 0.0, pl = 0.0, sent = 0.0;
+    for (final r in rows) {
+      users++;
+      if (r.surplusBonus != null) {
+        surplus += r.surplusBonus!;
+        surplusN++;
+      }
+      if (r.weeklyPl != null) {
+        pl += r.weeklyPl!;
+        plN++;
+      }
+      if (r.transferredBonus != null) {
+        sent += r.transferredBonus!;
+        sentN++;
+      }
+    }
+    // Rounded to 2 dp so repeated float additions never show 0.30000000000000004.
+    double two(double v) => (v * 100).roundToDouble() / 100;
+    return UserTableTotals(
+      users: users,
+      surplus: two(surplus),
+      surplusCount: surplusN,
+      weeklyPl: two(pl),
+      weeklyPlCount: plN,
+      transferred: two(sent),
+      transferredCount: sentN,
+    );
+  }
+}
+
+enum UserSort { username, surplus, weeklyPl, transferred }
+
+enum SurplusFilter {
+  all('Any surplus'),
+  hasValue('Above 0'),
+  zero('Exactly 0'),
+  missing('No value');
+
+  final String label;
+  const SurplusFilter(this.label);
+}
+
+enum PlFilter {
+  all('Any P/L'),
+  win('Win'),
+  loss('Loss'),
+  even('No change'),
+  missing('No value');
+
+  final String label;
+  const PlFilter(this.label);
+}
+
+enum TransferFilter {
+  all('Any transfer'),
+  recorded('Recorded'),
+  notRecorded('Not recorded');
+
+  final String label;
+  const TransferFilter(this.label);
+}
+
+/// Search / sort / filter / pagination / selection of the table. Pure (no Flutter), so it is unit-tested.
+class UserTableView {
+  static const pageSizes = [25, 50, 100];
+
+  final List<UserTableRow> all;
+  String query = '';
+  UserSort sort = UserSort.username;
+  bool ascending = true;
+  SurplusFilter surplusFilter = SurplusFilter.all;
+  PlFilter plFilter = PlFilter.all;
+  TransferFilter transferFilter = TransferFilter.all;
+  bool selectedOnly = false;
+  int pageSize = 25;
+  int page = 0;
+  final Set<String> selected = {};
+
+  UserTableView(this.all);
+
+  bool get filtersActive =>
+      query.trim().isNotEmpty ||
+      surplusFilter != SurplusFilter.all ||
+      plFilter != PlFilter.all ||
+      transferFilter != TransferFilter.all ||
+      selectedOnly;
+
+  bool _matches(UserTableRow r) {
+    final q = query.trim().toLowerCase();
+    if (q.isNotEmpty &&
+        !r.username.toLowerCase().contains(q) &&
+        !(r.clientId ?? '').toLowerCase().contains(q)) {
+      return false;
+    }
+    final s = r.surplusBonus;
+    switch (surplusFilter) {
+      case SurplusFilter.all:
+        break;
+      case SurplusFilter.hasValue:
+        if (s == null || s <= 0) return false;
+      case SurplusFilter.zero:
+        if (s != 0) return false;
+      case SurplusFilter.missing:
+        if (s != null) return false;
+    }
+    final p = r.weeklyPl;
+    switch (plFilter) {
+      case PlFilter.all:
+        break;
+      case PlFilter.win:
+        if (p == null || p <= 0) return false;
+      case PlFilter.loss:
+        if (p == null || p >= 0) return false;
+      case PlFilter.even:
+        if (p != 0) return false;
+      case PlFilter.missing:
+        if (p != null) return false;
+    }
+    final t = r.transferredBonus;
+    switch (transferFilter) {
+      case TransferFilter.all:
+        break;
+      case TransferFilter.recorded:
+        if (t == null) return false;
+      case TransferFilter.notRecorded:
+        if (t != null) return false;
+    }
+    if (selectedOnly && !selected.contains(r.userId)) return false;
+    return true;
+  }
+
+  double? _value(UserTableRow r) => switch (sort) {
+        UserSort.surplus => r.surplusBonus,
+        UserSort.weeklyPl => r.weeklyPl,
+        UserSort.transferred => r.transferredBonus,
+        UserSort.username => null,
+      };
+
+  /// Every row that passes search + filters, in the chosen order. Missing values always sort last.
+  List<UserTableRow> get filtered {
+    final rows = all.where(_matches).toList();
+    int byName(UserTableRow a, UserTableRow b) {
+      final c = a.username.toLowerCase().compareTo(b.username.toLowerCase());
+      return c != 0 ? c : a.userId.compareTo(b.userId);
+    }
+
+    if (sort == UserSort.username) {
+      rows.sort((a, b) => ascending ? byName(a, b) : byName(b, a));
+    } else {
+      rows.sort((a, b) {
+        final x = _value(a), y = _value(b);
+        if (x == null && y == null) return byName(a, b);
+        if (x == null) return 1;
+        if (y == null) return -1;
+        final c = ascending ? x.compareTo(y) : y.compareTo(x);
+        return c != 0 ? c : byName(a, b);
+      });
+    }
+    return rows;
+  }
+
+  int get pageCount {
+    final n = filtered.length;
+    return n == 0 ? 1 : (n + pageSize - 1) ~/ pageSize;
+  }
+
+  /// The rows of the current page (the page is clamped if filters shrank the list).
+  List<UserTableRow> get pageRows {
+    final rows = filtered;
+    final last = pageCount - 1;
+    if (page > last) page = last;
+    if (page < 0) page = 0;
+    final start = page * pageSize;
+    return rows.sublist(start, (start + pageSize).clamp(0, rows.length));
+  }
+
+  void toggleSort(UserSort column) {
+    if (sort == column) {
+      ascending = !ascending;
+    } else {
+      sort = column;
+      ascending = true;
+    }
+    page = 0;
+  }
+
+  void resetPage() => page = 0;
+
+  void toggle(String userId) {
+    if (!selected.remove(userId)) selected.add(userId);
+  }
+
+  /// True / false / null (some) for the "select page" checkbox.
+  bool? get pageSelection {
+    final rows = pageRows;
+    if (rows.isEmpty) return false;
+    final n = rows.where((r) => selected.contains(r.userId)).length;
+    return n == 0 ? false : (n == rows.length ? true : null);
+  }
+
+  void setPageSelected(bool on) {
+    for (final r in pageRows) {
+      on ? selected.add(r.userId) : selected.remove(r.userId);
+    }
+  }
+
+  void selectAllFiltered() => selected.addAll(filtered.map((r) => r.userId));
+
+  void clearSelection() {
+    selected.clear();
+    if (selectedOnly) selectedOnly = false;
+  }
+
+  UserTableTotals get totalsAll => UserTableTotals.of(all);
+  UserTableTotals get totalsFiltered => UserTableTotals.of(filtered);
+  UserTableTotals get totalsSelected =>
+      UserTableTotals.of(all.where((r) => selected.contains(r.userId)));
+}

@@ -76,6 +76,11 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "id", "report_id", "import_id", "user_id", "carry_forward_bonus_amount", "source_username", "source_page",
         "created_at",
     ),
+    # Every change of a week's dates (append-only audit).
+    "report_period_edits": (
+        "id", "report_id", "old_period_start", "old_period_end", "new_period_start", "new_period_end",
+        "changed_at", "changed_timezone",
+    ),
 }
 SETTINGS_COLUMNS = ("personal_rate", "referral_rate", "whatsapp_template")
 MAX_RESTORE_ROWS = 200_000

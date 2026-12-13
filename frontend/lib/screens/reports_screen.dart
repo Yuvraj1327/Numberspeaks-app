@@ -12,6 +12,7 @@ import '../repositories/report_repository.dart';
 import '../routing/app_routes.dart';
 import '../models/carry_forward.dart' show formatIst;
 import '../widgets/carry_forward_widgets.dart';
+import '../widgets/edit_week_dates_dialog.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/loading_view.dart';
@@ -158,6 +159,16 @@ class _ReportsTabState extends State<ReportsTab> {
     ));
   }
 
+  Future<void> _editDates(ReportSummary report) async {
+    final updated = await showEditWeekDatesDialog(context, report);
+    if (updated == null || !mounted) return;
+    setState(() => _reports = [for (final r in _reports) r.reportId == updated.reportId ? updated : r]);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Week dates updated to ${updated.periodLabel}.')),
+    );
+    _load(silent: true); // week order / labels elsewhere come from the server
+  }
+
   Future<void> _openUpload() async {
     await Navigator.of(context).pushNamed(AppRoutes.upload);
     if (mounted) _load(silent: true);
@@ -241,6 +252,8 @@ class _ReportsTabState extends State<ReportsTab> {
                     report: report,
                     deleting: _deleting.contains(report.reportId),
                     onDelete: () => _confirmDelete(report),
+                    onEditDates: () => _editDates(report),
+                    onUserTable: () => Navigator.of(context).pushNamed(AppRoutes.userTable, arguments: report.reportId),
                     onCarryForward: () => _openCarryForward(report.reportId),
                   ),
               ];
@@ -278,8 +291,20 @@ class ReportCard extends StatelessWidget {
   /// When set (Reports tab), the card offers to attach / replace this week's SURPLUS PDF.
   final VoidCallback? onCarryForward;
 
+  /// When set (Reports tab), a pencil next to the dates opens the Edit Week Dates dialog.
+  final VoidCallback? onEditDates;
+
+  /// When set (Reports tab), a "View User Table" button opens this week's user-wise table.
+  final VoidCallback? onUserTable;
+
   const ReportCard(
-      {super.key, required this.report, this.onDelete, this.deleting = false, this.onCarryForward});
+      {super.key,
+      required this.report,
+      this.onDelete,
+      this.deleting = false,
+      this.onCarryForward,
+      this.onEditDates,
+      this.onUserTable});
 
   /// Both PDFs of the week with their upload status: the main Win/Loss report and the SURPLUS
   /// (Carry Forward Bonus) PDF, which is separate and optional.
@@ -338,19 +363,34 @@ class ReportCard extends StatelessWidget {
                 style: small?.copyWith(color: AppTheme.textMuted, fontSize: 11.5),
               ),
             ),
-          if (onCarryForward != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: Key('carry-forward-card-${report.reportId}'),
-                onPressed: deleting ? null : onCarryForward,
-                style: TextButton.styleFrom(
-                  foregroundColor: kCarryForwardColor,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  minimumSize: const Size(0, 32),
-                ),
-                child: Text(report.hasCarryForward ? 'Replace Carry Forward PDF' : 'Attach Carry Forward PDF'),
-              ),
+          if (onCarryForward != null || onUserTable != null)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.sm,
+              children: [
+                if (onCarryForward != null)
+                  TextButton(
+                    key: Key('carry-forward-card-${report.reportId}'),
+                    onPressed: deleting ? null : onCarryForward,
+                    style: TextButton.styleFrom(
+                      foregroundColor: kCarryForwardColor,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 32),
+                    ),
+                    child: Text(report.hasCarryForward ? 'Replace Carry Forward PDF' : 'Attach Carry Forward PDF'),
+                  ),
+                if (onUserTable != null)
+                  TextButton.icon(
+                    key: Key('user-table-${report.reportId}'),
+                    onPressed: deleting ? null : onUserTable,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      minimumSize: const Size(0, 32),
+                    ),
+                    icon: const Icon(Icons.table_chart_outlined, size: 18),
+                    label: const Text('View User Table'),
+                  ),
+              ],
             ),
         ],
       ),
@@ -385,16 +425,32 @@ class ReportCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppSpacing.sm,
-              runSpacing: 2,
+            Row(
               children: [
-                Text(Formatters.dateTime(report.uploadedAt), style: theme.textTheme.bodySmall),
-                if (report.userCount > 0) ...[
-                  const Text('•', style: TextStyle(color: AppTheme.textMuted)),
-                  Text('${report.userCount} user(s)', style: theme.textTheme.bodySmall),
-                ],
+                Expanded(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpacing.sm,
+                    runSpacing: 2,
+                    children: [
+                      Text(Formatters.dateTime(report.uploadedAt), style: theme.textTheme.bodySmall),
+                      if (report.userCount > 0) ...[
+                        const Text('•', style: TextStyle(color: AppTheme.textMuted)),
+                        Text('${report.userCount} user(s)', style: theme.textTheme.bodySmall),
+                      ],
+                    ],
+                  ),
+                ),
+                if (onEditDates != null)
+                  IconButton(
+                    key: Key('edit-dates-${report.reportId}'),
+                    tooltip: 'Edit week dates',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.edit_calendar_outlined, size: 20, color: AppTheme.blue),
+                    onPressed: deleting ? null : onEditDates,
+                  ),
               ],
             ),
             const SizedBox(height: AppSpacing.sm),

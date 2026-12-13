@@ -27,11 +27,11 @@ from supabase import Client
 
 from app.api.deps import CurrentUser, assert_report_modifiable, get_current_user, get_db, get_report_or_404
 from app.schemas.bonus import BonusResult, RowCorrection
-from app.schemas.report import ReportSummary, UploadReportResponse
+from app.schemas.report import ReportPeriodUpdate, ReportSummary, UploadReportResponse
 from app.schemas.validation import ValidationSummary
 from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
-from app.services import carry_forward_service, referral_service
+from app.services import carry_forward_service, referral_service, report_period_service
 from app.services.referral_service import restore_referrals, snapshot_referrals
 from app.services.pdf_extractor import PdfExtractionError, extract_records_from_pdf
 from app.services.sheet_import_service import import_sheet_referrals
@@ -90,6 +90,27 @@ def get_one_report(
     report = get_report_or_404(db, current_user.id, report_id)
     return _with_carry_forward(
         to_report_summary(report), carry_forward_service.active_import(db, current_user.id, report_id)
+    )
+
+
+@router.patch(
+    "/{report_id}/period",
+    response_model=ReportSummary,
+    summary="Edit a report's week dates (refused when it would make saved calculations wrong)",
+)
+def edit_report_period(
+    report_id: str,
+    body: ReportPeriodUpdate,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ReportSummary:
+    # Same rules as an upload: both dates, end not before start, at most 31 days, not absurdly far ahead.
+    start, end = _parse_period(body.period_start, body.period_end)
+    with report_busy_guard(report_id, "date change"):
+        report = get_report_or_404(db, current_user.id, report_id)
+        updated = report_period_service.change_period(db, current_user.id, report, start, end)
+    return _with_carry_forward(
+        to_report_summary(updated), carry_forward_service.active_import(db, current_user.id, report_id)
     )
 
 

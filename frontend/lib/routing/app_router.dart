@@ -13,6 +13,7 @@ import '../screens/report_upload_screen.dart';
 import '../screens/results_screen.dart';
 import '../screens/terms_screen.dart';
 import '../screens/user_detail_screen.dart';
+import '../screens/user_table_screen.dart';
 import '../screens/users_screen.dart';
 import 'app_routes.dart';
 
@@ -39,6 +40,12 @@ class AppRouter {
         final initialId = settings.arguments is String ? settings.arguments as String : null;
         return MaterialPageRoute(
           builder: (_) => CarryForwardUploadScreen(initialReportId: initialId),
+          settings: settings,
+        );
+
+      case AppRoutes.userTable:
+        return MaterialPageRoute(
+          builder: (_) => UserTableScreen(reportId: settings.arguments as String),
           settings: settings,
         );
 

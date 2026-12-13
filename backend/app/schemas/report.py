@@ -67,6 +67,16 @@ class UploadReportResponse(BaseModel):
     )
 
 
+class ReportPeriodUpdate(BaseModel):
+    """New dates for an existing weekly report (YYYY-MM-DD). Only the dates are accepted: the owner
+    always comes from the login, and the upload time can never be set from here."""
+
+    model_config = {"extra": "forbid"}
+
+    period_start: str
+    period_end: str
+
+
 class ReportSummary(BaseModel):
     """One line of the report-history list."""
 

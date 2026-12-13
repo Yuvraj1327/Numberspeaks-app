@@ -8,6 +8,7 @@ import '../models/calculation_preview.dart';
 import '../models/referral_entry.dart';
 import '../models/report_summary.dart';
 import '../models/upload_report_response.dart';
+import '../models/user_table.dart';
 import '../models/user_profile.dart';
 import '../models/validation_summary.dart';
 import '../services/bonus_api_service.dart';
@@ -75,6 +76,16 @@ class ReportRepository extends ChangeNotifier {
   Future<void> deleteReport(String reportId) async {
     await _reportsApi.deleteReport(reportId);
     _changed();
+  }
+
+  Future<UserTableData> getUserTable(String reportId) => _reportsApi.getUserTable(reportId);
+
+  /// Changes a report's week dates (ISO yyyy-MM-dd). Throws an [ApiException] carrying the backend's
+  /// plain-language reason when the change is refused; nothing is changed in that case.
+  Future<ReportSummary> updateReportPeriod(String reportId, {required String periodStart, required String periodEnd}) async {
+    final updated = await _reportsApi.updatePeriod(reportId, periodStart: periodStart, periodEnd: periodEnd);
+    _changed();
+    return updated;
   }
 
   Future<UploadReportResponse> uploadReport({

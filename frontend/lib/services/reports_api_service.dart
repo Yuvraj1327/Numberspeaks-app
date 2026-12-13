@@ -2,6 +2,7 @@ import '../core/api_client.dart';
 import '../models/bonus_result.dart';
 import '../models/carry_forward.dart';
 import '../models/report_summary.dart';
+import '../models/user_table.dart';
 import '../models/upload_report_response.dart';
 import '../models/validation_summary.dart';
 
@@ -29,6 +30,20 @@ class ReportsApiService {
   /// DELETE /api/v1/reports/{report_id} — removes the report, its results,
   /// referral/history records and stored PDF. Answers 204.
   Future<void> deleteReport(String reportId) => _client.delete('/reports/$reportId');
+
+  /// PATCH /api/v1/reports/{report_id}/period — changes the week's start / end dates only. The backend
+  /// refuses (409) a change that would overlap another week or make a saved calculation wrong.
+  Future<ReportSummary> updatePeriod(String reportId, {required String periodStart, required String periodEnd}) async {
+    final json = await _client.patch(
+      '/reports/$reportId/period',
+      body: {'period_start': periodStart, 'period_end': periodEnd},
+    );
+    return ReportSummary.fromJson(json);
+  }
+
+  /// GET /api/v1/reports/{report_id}/user-table — the users of this one report, laid out as the RM REPORT table.
+  Future<UserTableData> getUserTable(String reportId) async =>
+      UserTableData.fromJson(await _client.get('/reports/$reportId/user-table'));
 
   /// POST /api/v1/reports/upload
   Future<UploadReportResponse> uploadReport({

@@ -1469,6 +1469,10 @@ class _ResultsBodyState extends State<_ResultsBody> {
                                   color: AppTheme.blue)),
                           const SizedBox(height: AppSpacing.sm),
                         ],
+                        // Each group answers one question, so the card reads top to bottom:
+                        // where the totals stand -> how the bonus was worked out -> what is
+                        // shown for reference only -> contact details.
+                        const _SectionLabel('Report totals'),
                         Row(children: [
                           tile('Previous Total', r.previousReportTotal,
                               cells[2]),
@@ -1476,24 +1480,26 @@ class _ResultsBodyState extends State<_ResultsBody> {
                           tile('Current Total',
                               r.currentReportTotal ?? r.profitLoss, cells[3]),
                         ]),
-                        const SizedBox(height: AppSpacing.sm),
+                        const SizedBox(height: AppSpacing.md),
+                        const _SectionLabel('Bonus calculation'),
                         Row(children: [
                           tile('Bonus Basis', r.bonusBasis, cells[5]),
                           const SizedBox(width: AppSpacing.sm),
                           tile('Previous Balance', r.previousBalance, cells[8]),
                         ]),
                         const SizedBox(height: AppSpacing.sm),
+                        // A lone tile takes the full row instead of leaving a gap.
                         Row(children: [
                           tile(
                               'Referral Bonus', r.referralAdjustment, cells[7]),
-                          const SizedBox(width: AppSpacing.sm),
-                          const Spacer(),
                         ]),
+                        const SizedBox(height: AppSpacing.md),
                         // Imported from the SURPLUS PDF: a separate, read-only reference figure.
                         // It is not part of the Final Payable shown for this user.
-                        const SizedBox(height: AppSpacing.sm),
+                        const _SectionLabel('Reference · not in payable'),
                         CarryForwardBlock(
                           key: Key('result-carry-forward-${r.bonusResultId}'),
+                          compact: true,
                           amount: r.carryForwardBonusAmount,
                           status: r.carryForwardBonusStatus,
                           version: r.carryForwardBonusVersion,
@@ -1501,7 +1507,8 @@ class _ResultsBodyState extends State<_ResultsBody> {
                           submittedAt: r.carryForwardBonusSubmittedAt,
                         ),
                         if (r.hasSheetBonus) ...[
-                          const SizedBox(height: AppSpacing.sm + 2),
+                          const SizedBox(height: AppSpacing.md),
+                          const _SectionLabel('Sheet bonus'),
                           BonusSheetPanel(
                               result: r,
                               onEditLr:
@@ -1734,6 +1741,29 @@ class _ResultsBodyState extends State<_ResultsBody> {
             child: StatusPill.forSend(r.sendStatus),
           ),
       ],
+    );
+  }
+}
+
+/// Small caps heading that names a group of figures inside an expanded card.
+class _SectionLabel extends StatelessWidget {
+  final String text;
+
+  const _SectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 2, bottom: AppSpacing.sm - 2),
+      child: Text(
+        text.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: AppTheme.textMuted,
+        ),
+      ),
     );
   }
 }
