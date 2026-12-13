@@ -114,7 +114,10 @@ class _ReportsTabState extends State<ReportsTab> {
           'This cannot be undone. Your other reports are not affected.',
         ),
         actions: [
-          TextButton(autofocus: true, onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
             style: TextButton.styleFrom(foregroundColor: AppTheme.danger),
@@ -123,7 +126,9 @@ class _ReportsTabState extends State<ReportsTab> {
         ],
       ),
     );
-    if (confirmed != true || !mounted || _deleting.contains(report.reportId)) return;
+    if (confirmed != true || !mounted || _deleting.contains(report.reportId)) {
+      return;
+    }
 
     final messenger = ScaffoldMessenger.of(context);
     final repo = context.read<ReportRepository>();
@@ -144,7 +149,10 @@ class _ReportsTabState extends State<ReportsTab> {
         } on ApiException {
           // Still unknown.
         }
-        if (!gone) failure = 'Could not confirm the deletion in time. Refresh to check, then try again.';
+        if (!gone) {
+          failure =
+              'Could not confirm the deletion in time. Refresh to check, then try again.';
+        }
       } else {
         failure = e.userMessage;
       }
@@ -152,17 +160,24 @@ class _ReportsTabState extends State<ReportsTab> {
     if (!mounted) return;
     setState(() {
       _deleting.remove(report.reportId);
-      if (gone) _reports = _reports.where((r) => r.reportId != report.reportId).toList();
+      if (gone) {
+        _reports =
+            _reports.where((r) => r.reportId != report.reportId).toList();
+      }
     });
     messenger.showSnackBar(SnackBar(
-      content: Text(gone ? 'Report deleted.' : 'Could not delete the report. ${failure ?? ''}'.trim()),
+      content: Text(gone
+          ? 'Report deleted.'
+          : 'Could not delete the report. ${failure ?? ''}'.trim()),
     ));
   }
 
   Future<void> _editDates(ReportSummary report) async {
     final updated = await showEditWeekDatesDialog(context, report);
     if (updated == null || !mounted) return;
-    setState(() => _reports = [for (final r in _reports) r.reportId == updated.reportId ? updated : r]);
+    setState(() => _reports = [
+          for (final r in _reports) r.reportId == updated.reportId ? updated : r
+        ]);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('Week dates updated to ${updated.periodLabel}.')),
     );
@@ -176,7 +191,8 @@ class _ReportsTabState extends State<ReportsTab> {
 
   /// Opens the Carry Forward (SURPLUS PDF) upload. [reportId] is only a starting selection.
   Future<void> _openCarryForward([String? reportId]) async {
-    await Navigator.of(context).pushNamed(AppRoutes.carryForward, arguments: reportId);
+    await Navigator.of(context)
+        .pushNamed(AppRoutes.carryForward, arguments: reportId);
     if (mounted) _load(silent: true);
   }
 
@@ -190,7 +206,9 @@ class _ReportsTabState extends State<ReportsTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           const ScreenHeader(
-              eyebrow: 'Your uploads', title: 'Reports', icon: Icons.description_outlined),
+              eyebrow: 'Your uploads',
+              title: 'Reports',
+              icon: Icons.description_outlined),
           const SizedBox(height: AppSpacing.lg),
           GradientButton(
             onPressed: _openUpload,
@@ -203,7 +221,8 @@ class _ReportsTabState extends State<ReportsTab> {
             onPressed: () => _openCarryForward(),
             style: OutlinedButton.styleFrom(
               foregroundColor: kCarryForwardColor,
-              side: BorderSide(color: kCarryForwardColor.withValues(alpha: 0.5)),
+              side:
+                  BorderSide(color: kCarryForwardColor.withValues(alpha: 0.5)),
               minimumSize: const Size.fromHeight(48),
             ),
             icon: const Icon(Icons.history_edu_outlined),
@@ -231,7 +250,8 @@ class _ReportsTabState extends State<ReportsTab> {
               padding: EdgeInsets.only(top: AppSpacing.xl),
               child: EmptyView(
                 icon: Icons.folder_open_outlined,
-                message: 'No reports uploaded yet.\nUpload a PDF report to get started.',
+                message:
+                    'No reports uploaded yet.\nUpload a PDF report to get started.',
               ),
             )
           else if (visible.isEmpty)
@@ -239,7 +259,9 @@ class _ReportsTabState extends State<ReportsTab> {
               padding: const EdgeInsets.only(top: AppSpacing.xl),
               child: EmptyView(
                 icon: Icons.folder_open_outlined,
-                message: _tab == 1 ? 'No completed reports yet.' : 'No reports are being processed.',
+                message: _tab == 1
+                    ? 'No completed reports yet.'
+                    : 'No reports are being processed.',
               ),
             )
           else
@@ -253,7 +275,9 @@ class _ReportsTabState extends State<ReportsTab> {
                     deleting: _deleting.contains(report.reportId),
                     onDelete: () => _confirmDelete(report),
                     onEditDates: () => _editDates(report),
-                    onUserTable: () => Navigator.of(context).pushNamed(AppRoutes.userTable, arguments: report.reportId),
+                    onUserTable: () => Navigator.of(context).pushNamed(
+                        AppRoutes.userTable,
+                        arguments: report.reportId),
                     onCarryForward: () => _openCarryForward(report.reportId),
                   ),
               ];
@@ -265,7 +289,8 @@ class _ReportsTabState extends State<ReportsTab> {
                     if (c > 0) const SizedBox(width: AppSpacing.md),
                     Expanded(
                       child: Column(children: [
-                        for (var i = c; i < cards.length; i += columns) cards[i],
+                        for (var i = c; i < cards.length; i += columns)
+                          cards[i],
                       ]),
                     ),
                   ],
@@ -280,6 +305,9 @@ class _ReportsTabState extends State<ReportsTab> {
 }
 
 /// One report in the history. Also used by the Dashboard's recent list.
+///
+/// Kept deliberately quiet: the week, one status, two file lines, one payable line and the actions.
+/// Anything longer (submission time, matched users) is in the tooltip of the line it belongs to.
 class ReportCard extends StatelessWidget {
   final ReportSummary report;
 
@@ -306,94 +334,100 @@ class ReportCard extends StatelessWidget {
       this.onEditDates,
       this.onUserTable});
 
-  /// Both PDFs of the week with their upload status: the main Win/Loss report and the SURPLUS
-  /// (Carry Forward Bonus) PDF, which is separate and optional.
-  Widget _filesBlock(BuildContext context) {
+  /// One file line: icon, name, then a tick (uploaded) or a short action.
+  Widget _fileLine(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String name,
+    required bool present,
+    String? tooltip,
+    String? actionLabel,
+    Key? actionKey,
+    VoidCallback? onAction,
+  }) {
     final small = Theme.of(context).textTheme.bodySmall;
+    final text = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: small?.copyWith(
+        fontWeight: FontWeight.w500,
+        color: present ? null : AppTheme.textMuted,
+      ),
+    );
+    return SizedBox(
+      height: 32,
+      child: Row(children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+            child: tooltip == null
+                ? text
+                : Tooltip(message: tooltip, child: text)),
+        if (present)
+          const Tooltip(
+              message: 'Uploaded',
+              child:
+                  Icon(Icons.check_circle, size: 18, color: AppTheme.success)),
+        if (onAction != null && actionLabel != null)
+          TextButton(
+            key: actionKey,
+            onPressed: deleting ? null : onAction,
+            style: TextButton.styleFrom(
+              foregroundColor: color,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(actionLabel),
+          ),
+      ]),
+    );
+  }
+
+  /// The week's two PDFs: the main Win/Loss report and the optional SURPLUS (Carry Forward Bonus) PDF.
+  Widget _filesBlock(BuildContext context) {
+    final carryTip = report.hasCarryForward
+        ? 'Version ${report.carryForwardVersion ?? 1}  •  ${report.carryForwardMatchedCount ?? 0} user(s)  •  '
+            'submitted ${formatIst(report.carryForwardSubmittedAt)}'
+        : null;
     return Container(
       key: Key('report-files-${report.reportId}'),
       width: double.infinity,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
         color: AppTheme.surfaceMuted.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            const Icon(Icons.picture_as_pdf_outlined, size: 16, color: AppTheme.blue),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Weekly report: ${report.fileName.isEmpty ? '—' : report.fileName}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: small?.copyWith(fontWeight: FontWeight.w500),
-              ),
-            ),
-            Text('Uploaded', style: small?.copyWith(color: AppTheme.success, fontWeight: FontWeight.w600)),
-          ]),
-          const SizedBox(height: 6),
-          Row(children: [
-            const Icon(Icons.history_edu_outlined, size: 16, color: kCarryForwardColor),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                report.hasCarryForward
-                    ? 'Carry Forward PDF: ${report.carryForwardFileName}'
-                    : 'Carry Forward PDF: not uploaded',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: small?.copyWith(fontWeight: FontWeight.w500),
-              ),
-            ),
-            Text(
-              report.hasCarryForward ? 'Uploaded' : 'Not uploaded',
-              style: small?.copyWith(
-                  color: report.hasCarryForward ? AppTheme.success : AppTheme.textMuted, fontWeight: FontWeight.w600),
-            ),
-          ]),
-          if (report.hasCarryForward)
-            Padding(
-              padding: const EdgeInsets.only(left: 22, top: 2),
-              child: Text(
-                'Version ${report.carryForwardVersion ?? 1}  •  ${report.carryForwardMatchedCount ?? 0} user(s)  •  '
-                'submitted ${formatIst(report.carryForwardSubmittedAt)}',
-                style: small?.copyWith(color: AppTheme.textMuted, fontSize: 11.5),
-              ),
-            ),
-          if (onCarryForward != null || onUserTable != null)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppSpacing.sm,
-              children: [
-                if (onCarryForward != null)
-                  TextButton(
-                    key: Key('carry-forward-card-${report.reportId}'),
-                    onPressed: deleting ? null : onCarryForward,
-                    style: TextButton.styleFrom(
-                      foregroundColor: kCarryForwardColor,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      minimumSize: const Size(0, 32),
-                    ),
-                    child: Text(report.hasCarryForward ? 'Replace Carry Forward PDF' : 'Attach Carry Forward PDF'),
-                  ),
-                if (onUserTable != null)
-                  TextButton.icon(
-                    key: Key('user-table-${report.reportId}'),
-                    onPressed: deleting ? null : onUserTable,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      minimumSize: const Size(0, 32),
-                    ),
-                    icon: const Icon(Icons.table_chart_outlined, size: 18),
-                    label: const Text('View User Table'),
-                  ),
-              ],
-            ),
-        ],
-      ),
+      child: Column(children: [
+        _fileLine(
+          context,
+          icon: Icons.picture_as_pdf_outlined,
+          color: AppTheme.blue,
+          // Without dates the card's title already IS the file name; don't repeat it.
+          name: report.fileName.isEmpty || report.periodStart == null
+              ? 'Weekly report'
+              : report.fileName,
+          present: true,
+          tooltip: 'Weekly report',
+        ),
+        _fileLine(
+          context,
+          icon: Icons.history_edu_outlined,
+          color: kCarryForwardColor,
+          name: report.hasCarryForward
+              ? '${report.carryForwardFileName}  •  v${report.carryForwardVersion ?? 1}'
+              : 'No Carry Forward PDF',
+          present: report.hasCarryForward,
+          tooltip: carryTip ?? 'Carry Forward (SURPLUS) PDF',
+          actionLabel: onCarryForward == null
+              ? null
+              : (report.hasCarryForward ? 'Replace' : 'Attach'),
+          actionKey: Key('carry-forward-card-${report.reportId}'),
+          onAction: onCarryForward,
+        ),
+      ]),
     );
   }
 
@@ -410,81 +444,85 @@ class ReportCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const IconBadge(icon: Icons.picture_as_pdf_outlined, color: AppTheme.blue, size: 46),
+                const IconBadge(
+                    icon: Icons.picture_as_pdf_outlined,
+                    color: AppTheme.blue,
+                    size: 46),
                 const SizedBox(width: AppSpacing.sm + 4),
                 Expanded(
-                  child: Text(
-                    report.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                StatusPill.forReportStatus(ReportStatus.fromString(report.status)),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: [
-                Expanded(
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AppSpacing.sm,
-                    runSpacing: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(Formatters.dateTime(report.uploadedAt), style: theme.textTheme.bodySmall),
-                      if (report.userCount > 0) ...[
-                        const Text('•', style: TextStyle(color: AppTheme.textMuted)),
-                        Text('${report.userCount} user(s)', style: theme.textTheme.bodySmall),
-                      ],
+                      Text(
+                        report.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
                     ],
                   ),
                 ),
-                if (onEditDates != null)
-                  IconButton(
-                    key: Key('edit-dates-${report.reportId}'),
-                    tooltip: 'Edit week dates',
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(Icons.edit_calendar_outlined, size: 20, color: AppTheme.blue),
-                    onPressed: deleting ? null : onEditDates,
-                  ),
+                const SizedBox(width: AppSpacing.sm),
+                StatusPill.forReportStatus(
+                    ReportStatus.fromString(report.status)),
               ],
             ),
+            const SizedBox(height: 2),
+            Row(children: [
+              Expanded(
+                child: Text(
+                  [
+                    Formatters.dateTime(report.uploadedAt),
+                    if (report.userCount > 0) '${report.userCount} users',
+                  ].join('  •  '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              if (onEditDates != null)
+                IconButton(
+                  key: Key('edit-dates-${report.reportId}'),
+                  tooltip: 'Edit week dates',
+                  visualDensity: VisualDensity.compact,
+                  constraints:
+                      const BoxConstraints(minWidth: 32, minHeight: 28),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.edit_calendar_outlined,
+                      size: 18, color: AppTheme.blue),
+                  onPressed: deleting ? null : onEditDates,
+                ),
+            ]),
             const SizedBox(height: AppSpacing.sm),
             _filesBlock(context),
             if (report.isCompleted && report.totalPayable != null) ...[
-              const SizedBox(height: AppSpacing.sm + 2),
+              const SizedBox(height: AppSpacing.sm),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm + 4, vertical: AppSpacing.sm + 2),
+                    horizontal: AppSpacing.sm + 4, vertical: AppSpacing.sm),
                 decoration: BoxDecoration(
                   color: AppTheme.success.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.groups_rounded, color: AppTheme.success, size: 26),
-                    const SizedBox(width: AppSpacing.sm + 2),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${report.payableUserCount} of ${report.userCount} user(s) payable',
-                            style: const TextStyle(
-                                color: AppTheme.success, fontWeight: FontWeight.w600, fontSize: 13.5),
-                          ),
-                          Text(
-                            '${Formatters.rupees(report.totalPayable!)} total payable',
-                            style: const TextStyle(
-                                color: AppTheme.success, fontWeight: FontWeight.w600, fontSize: 14),
-                          ),
-                        ],
+                      child: Text(
+                        '${report.payableUserCount} of ${report.userCount} payable',
+                        style: const TextStyle(
+                            color: AppTheme.success,
+                            fontWeight: FontWeight.w500,
+                            fontSize: 13.5),
                       ),
+                    ),
+                    Text(
+                      Formatters.rupees(report.totalPayable!),
+                      style: const TextStyle(
+                          color: AppTheme.success,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15),
                     ),
                   ],
                 ),
@@ -499,7 +537,11 @@ class ReportCard extends StatelessWidget {
                           width: 48,
                           height: 48,
                           child: Center(
-                            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                            child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2)),
                           ),
                         )
                       : Tooltip(
@@ -513,7 +555,8 @@ class ReportCard extends StatelessWidget {
                               child: const SizedBox(
                                 width: 48,
                                 height: 48,
-                                child: Icon(Icons.delete_outline, color: AppTheme.danger),
+                                child: Icon(Icons.delete_outline,
+                                    color: AppTheme.danger),
                               ),
                             ),
                           ),
@@ -525,13 +568,24 @@ class ReportCard extends StatelessWidget {
                   child: OutlinedButton.icon(
                     onPressed: deleting
                         ? null
-                        : () => Navigator.of(context).pushNamed(action.route, arguments: report.reportId),
+                        : () => Navigator.of(context).pushNamed(action.route,
+                            arguments: report.reportId),
                     icon: Icon(action.icon, size: 20),
-                    label: Text(action.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: Text(action.label,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
               ],
             ),
+            if (onUserTable != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              FilledButton.tonalIcon(
+                key: Key('user-table-${report.reportId}'),
+                onPressed: deleting ? null : onUserTable,
+                icon: const Icon(Icons.table_chart_outlined, size: 20),
+                label: const Text('View User Table'),
+              ),
+            ],
           ],
         ),
       ),

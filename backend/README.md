@@ -5,6 +5,7 @@
 > This release **supersedes** the older "Step 7 – WhatsApp integration" and "Actual Bonus Feature"
 > sections further down (kept only as history). What changed:
 >
+
 > | Area | Now |
 > |---|---|
 > | Flow | Upload PDF → review / correct extracted rows → (optional) add referral entries → **Confirm & Calculate** → results |

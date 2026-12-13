@@ -341,12 +341,17 @@ void main() {
       await pump(tester, const Scaffold(body: ReportsTab()));
       final week1 = find.byKey(const Key('report-files-r1'));
       final week2 = find.byKey(const Key('report-files-r2'));
-      expect(find.descendant(of: week1, matching: find.text('Weekly report: main1.pdf')), findsOneWidget);
-      expect(find.descendant(of: week1, matching: find.text('Carry Forward PDF: not uploaded')), findsOneWidget);
-      expect(find.descendant(of: week2, matching: find.text('Weekly report: main2.pdf')), findsOneWidget);
-      expect(find.descendant(of: week2, matching: find.text('Carry Forward PDF: SURPLUS_wk2.pdf')), findsOneWidget);
-      expect(find.descendant(of: week2, matching: find.textContaining('Version 2')), findsOneWidget);
-      expect(find.descendant(of: week2, matching: find.textContaining('IST')), findsOneWidget);
+      expect(find.descendant(of: week1, matching: find.text('main1.pdf')), findsOneWidget);
+      expect(find.descendant(of: week1, matching: find.text('No Carry Forward PDF')), findsOneWidget);
+      expect(find.descendant(of: week1, matching: find.text('Attach')), findsOneWidget);
+      expect(find.descendant(of: week2, matching: find.text('main2.pdf')), findsOneWidget);
+      expect(find.descendant(of: week2, matching: find.text('SURPLUS_wk2.pdf  •  v2')), findsOneWidget);
+      expect(find.descendant(of: week2, matching: find.text('Replace')), findsOneWidget);
+      // uploaded = a tick on each uploaded file (main + Carry Forward on week 2, main only on week 1)
+      expect(find.descendant(of: week1, matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+      expect(find.descendant(of: week2, matching: find.byIcon(Icons.check_circle)), findsNWidgets(2));
+      // the submission details live in the tooltip of the Carry Forward line, in IST
+      expect(find.byTooltip('Version 2  •  3 user(s)  •  submitted 20 Oct 2026, 9:15 AM IST'), findsOneWidget);
     });
 
     testWidgets('no week is pre-selected: the preview stays disabled until a week AND a PDF are chosen', (tester) async {
