@@ -45,6 +45,18 @@ class ReportsApiService {
   Future<UserTableData> getUserTable(String reportId) async =>
       UserTableData.fromJson(await _client.get('/reports/$reportId/user-table'));
 
+  /// PUT /api/v1/reports/{id}/user-table/selection — ticks (or unticks) users of this one report and
+  /// saves it immediately. Returns the report's whole saved selection.
+  Future<List<String>> setUserTableSelection(String reportId, List<String> userIds, {required bool selected}) async {
+    final json = await _client.put('/reports/$reportId/user-table/selection',
+        body: {'user_ids': userIds, 'selected': selected});
+    return (json['user_ids'] as List<dynamic>).cast<String>();
+  }
+
+  /// DELETE /api/v1/reports/{id}/user-table/selection — Deselect all (this report only).
+  Future<void> clearUserTableSelection(String reportId) =>
+      _client.delete('/reports/$reportId/user-table/selection');
+
   /// POST /api/v1/reports/upload
   Future<UploadReportResponse> uploadReport({
     required List<int> fileBytes,

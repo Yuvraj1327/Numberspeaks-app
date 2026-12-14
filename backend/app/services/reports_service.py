@@ -267,7 +267,7 @@ def delete_report(db: Client, owner_id: str, report: dict) -> bool:
     extra_files = stored_file_paths(db, owner_id, report_id)  # the week's SURPLUS PDFs (rows go by cascade)
     db.table("reports").delete().eq("owner_id", owner_id).eq("id", report_id).execute()
     for table in (
-        "carry_forward_entries", "carry_forward_imports", "lr_bonus_history", "lr_bonus_ledger",
+        "user_table_selections", "carry_forward_entries", "carry_forward_imports", "lr_bonus_history", "lr_bonus_ledger",
         "calculation_history", "referral_entries", "bonus_results",
     ):
         db.table(table).delete().eq("owner_id", owner_id).eq("report_id", report_id).execute()

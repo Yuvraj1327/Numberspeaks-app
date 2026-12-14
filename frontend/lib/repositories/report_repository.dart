@@ -80,6 +80,13 @@ class ReportRepository extends ChangeNotifier {
 
   Future<UserTableData> getUserTable(String reportId) => _reportsApi.getUserTable(reportId);
 
+  /// Saves a tick / untick of the User Table's checkbox for ONE report. Not a calculation input, so it does
+  /// not notify listeners (nothing else on screen depends on it).
+  Future<List<String>> setUserTableSelection(String reportId, List<String> userIds, {required bool selected}) =>
+      _reportsApi.setUserTableSelection(reportId, userIds, selected: selected);
+
+  Future<void> clearUserTableSelection(String reportId) => _reportsApi.clearUserTableSelection(reportId);
+
   /// Changes a report's week dates (ISO yyyy-MM-dd). Throws an [ApiException] carrying the backend's
   /// plain-language reason when the change is refused; nothing is changed in that case.
   Future<ReportSummary> updateReportPeriod(String reportId, {required String periodStart, required String periodEnd}) async {

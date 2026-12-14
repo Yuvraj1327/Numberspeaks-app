@@ -70,6 +70,10 @@ class UserTableData {
   final List<UserTableColumnInfo> columns;
   final List<UserTableRow> rows;
 
+  /// Users ticked in the Checkbox column, as saved on the server for this owner + report. Only a
+  /// tick-mark: not a payment or transfer status.
+  final List<String> selectedUserIds;
+
   const UserTableData({
     required this.reportId,
     required this.weekLabel,
@@ -80,6 +84,7 @@ class UserTableData {
     required this.carryForwardFileName,
     required this.columns,
     required this.rows,
+    this.selectedUserIds = const [],
   });
 
   factory UserTableData.fromJson(Map<String, dynamic> json) => UserTableData(
@@ -95,6 +100,9 @@ class UserTableData {
             .toList(),
         rows: (json['rows'] as List<dynamic>? ?? [])
             .map((e) => UserTableRow.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        selectedUserIds: (json['selected_user_ids'] as List<dynamic>? ?? [])
+            .map((e) => e as String)
             .toList(),
       );
 
@@ -207,7 +215,25 @@ class UserTableView {
   int page = 0;
   final Set<String> selected = {};
 
-  UserTableView(this.all);
+  /// [initialSelected] = the saved selection; ids of users that are not in [all] are dropped.
+  UserTableView(this.all, {Iterable<String> initialSelected = const []}) {
+    final known = {for (final r in all) r.userId};
+    selected.addAll(initialSelected.where(known.contains));
+  }
+
+  /// A fresh view over newly loaded rows that keeps this view's search, sort, filters and page size, and
+  /// takes the saved selection from the server. A refresh therefore never resets what the admin set up.
+  UserTableView reloaded(List<UserTableRow> rows, Iterable<String> savedSelection) =>
+      UserTableView(rows, initialSelected: savedSelection)
+        ..query = query
+        ..sort = sort
+        ..ascending = ascending
+        ..surplusFilter = surplusFilter
+        ..plFilter = plFilter
+        ..transferFilter = transferFilter
+        ..selectedOnly = selectedOnly
+        ..pageSize = pageSize
+        ..page = page;
 
   bool get filtersActive =>
       query.trim().isNotEmpty ||
@@ -329,17 +355,26 @@ class UserTableView {
     return n == 0 ? false : (n == rows.length ? true : null);
   }
 
-  void setPageSelected(bool on) {
-    for (final r in pageRows) {
-      on ? selected.add(r.userId) : selected.remove(r.userId);
-    }
-  }
+  /// Ticks / unticks every row of the current page; returns the ids whose state changed.
+  List<String> setPageSelected(bool on) => _set(pageRows.map((r) => r.userId), on);
 
-  void selectAllFiltered() => selected.addAll(filtered.map((r) => r.userId));
+  /// Ticks every row that passes search + filters (all pages). Rows hidden by a filter keep their state.
+  /// Returns the ids that were newly ticked.
+  List<String> selectAllFiltered() => _set(filtered.map((r) => r.userId), true);
 
-  void clearSelection() {
+  /// Deselect all: unticks every selected user of the report (also those hidden by a filter). Returns them.
+  List<String> clearSelection() {
+    final removed = selected.toList();
     selected.clear();
     if (selectedOnly) selectedOnly = false;
+    return removed;
+  }
+
+  /// Applies [on] to [ids]; returns the ids that actually changed.
+  List<String> _set(Iterable<String> ids, bool on) {
+    final changed = [for (final id in ids) if (selected.contains(id) != on) id];
+    on ? selected.addAll(changed) : selected.removeAll(changed);
+    return changed;
   }
 
   UserTableTotals get totalsAll => UserTableTotals.of(all);

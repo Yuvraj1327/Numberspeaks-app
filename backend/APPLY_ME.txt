@@ -94,3 +94,16 @@ Run supabase/report_period_edits_schema.sql in the Supabase SQL editor (after
 carry_forward_bonus_schema.sql), BEFORE deploying the backend. Additive and safe to re-run:
 it only adds the append-only audit table report_period_edits.
 Endpoint: PATCH /api/v1/reports/{report_id}/period  {"period_start": "...", "period_end": "..."}
+
+----------------------------------------------------------------------
+USER TABLE: SAVED CHECKBOX SELECTION (user_table_selections)
+----------------------------------------------------------------------
+Run supabase/user_table_selection_schema.sql in the Supabase SQL editor (after
+report_period_edits_schema.sql), BEFORE deploying the backend. Additive and safe to re-run: it only adds
+the table user_table_selections (one row per ticked user per weekly report, owner-scoped, RLS on).
+The tick-mark is stored per owner + report + user; it never feeds a calculation and is NOT a payment or
+transfer status. Endpoints (all owner-scoped, 404 for another admin's report):
+  GET    /api/v1/reports/{id}/user-table/selection
+  PUT    /api/v1/reports/{id}/user-table/selection   {"user_ids": [...], "selected": true|false}
+  DELETE /api/v1/reports/{id}/user-table/selection   (Deselect all)
+GET /reports/{id}/user-table also returns "selected_user_ids", and the CSV's Checkbox column is "Yes" for them.

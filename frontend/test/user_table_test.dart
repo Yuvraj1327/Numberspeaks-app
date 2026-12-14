@@ -46,15 +46,35 @@ Map<String, dynamic> realJson() =>
     jsonDecode(File('test/fixtures/user_table_real.json').readAsStringSync())
         as Map<String, dynamic>;
 
+/// A tiny stand-in for the server. Its saved ticks live here, OUTSIDE any widget or repository, so a test
+/// can close the screen / build a brand-new app (restart, new login) and read them back, as with the real DB.
 class _Backend implements HttpClientAdapter {
   final Map<String, dynamic> table;
   final calls = <String>[];
+  final Set<String> ticked = {};
+  bool failSaves = false;
   _Backend(this.table);
+
+  static ResponseBody _json(Object body, [int status = 200]) =>
+      ResponseBody.fromString(jsonEncode(body), status, headers: {
+        Headers.contentTypeHeader: ['application/json']
+      });
 
   @override
   Future<ResponseBody> fetch(
       RequestOptions o, Stream<Uint8List>? r, Future<void>? c) async {
     calls.add('${o.method} ${o.path}');
+    if (o.path.endsWith('/user-table/selection')) {
+      if (failSaves) return _json({'detail': 'database is down'}, 503);
+      if (o.method == 'PUT') {
+        final body = o.data as Map<String, dynamic>;
+        final ids = (body['user_ids'] as List).cast<String>();
+        body['selected'] == true ? ticked.addAll(ids) : ticked.removeAll(ids);
+      } else if (o.method == 'DELETE') {
+        ticked.clear();
+      }
+      return _json({'report_id': 'r1', 'user_ids': ticked.toList()});
+    }
     if (o.path.endsWith('/user-table.csv')) {
       return ResponseBody.fromBytes(utf8.encode('Username\nA\n'), 200,
           headers: {
@@ -62,9 +82,7 @@ class _Backend implements HttpClientAdapter {
           });
     }
     if (o.path.endsWith('/user-table')) {
-      return ResponseBody.fromString(jsonEncode(table), 200, headers: {
-        Headers.contentTypeHeader: ['application/json']
-      });
+      return _json({...table, 'selected_user_ids': ticked.toList()});
     }
     if (o.method == 'GET' && o.path.endsWith('/reports')) {
       return ResponseBody.fromString(
@@ -117,6 +135,7 @@ class _SavePicker extends FilePicker with MockPlatformInterfaceMixin {
 }
 
 void main() {
+  selectionTests();
   group('UserTableView (search, sort, filters, pagination, selection, totals)',
       () {
     final rows = [
@@ -255,6 +274,55 @@ void main() {
         ..query = 'U1'
         ..page = 0;
       expect(v.selected, {'U5'});
+    });
+
+    test('a saved selection is restored; users that are no longer in the report are dropped', () {
+      final v = UserTableView([row('A'), row('B'), row('C')], initialSelected: ['B', 'GONE']);
+      expect(v.selected, {'B'});
+      expect(v.totalsSelected.users, 1);
+    });
+
+    test('search, sort, filters and paging never change the selection', () {
+      final v = UserTableView([for (var i = 0; i < 60; i++) row('U$i', surplus: i.toDouble())],
+          initialSelected: ['U5', 'U42']);
+      v
+        ..query = 'U1'
+        ..toggleSort(UserSort.surplus)
+        ..plFilter = PlFilter.missing
+        ..surplusFilter = SurplusFilter.zero;
+      expect(v.filtered, isEmpty);
+      expect(v.selected, {'U5', 'U42'}); // hidden by the filters, still ticked
+      v
+        ..query = ''
+        ..plFilter = PlFilter.all
+        ..surplusFilter = SurplusFilter.all;
+      expect(v.selected, {'U5', 'U42'});
+    });
+
+    test('select all ticks only what matches; deselect all clears the hidden ticks too; both say what changed', () {
+      final v = UserTableView([for (var i = 0; i < 60; i++) row('U$i')], initialSelected: ['U5']);
+      v.query = 'U1';
+      final added = v.selectAllFiltered(); // U1, U10..U19
+      expect(added.length, 11);
+      expect(v.selected.length, 12);
+      expect(v.selectAllFiltered(), isEmpty); // nothing new
+      final off = v.setPageSelected(false); // untick the shown page only
+      expect(off.length, 11);
+      expect(v.selected, {'U5'});
+      v.query = 'U1';
+      expect(v.clearSelection(), ['U5']); // U5 is hidden by the search and is cleared as well
+      expect(v.selected, isEmpty);
+    });
+
+    test('reloaded keeps the admin\'s search / sort / filters and takes the selection from the server', () {
+      final v = UserTableView([row('A'), row('B')], initialSelected: ['A'])
+        ..query = 'b'
+        ..toggleSort(UserSort.surplus)
+        ..transferFilter = TransferFilter.notRecorded;
+      final fresh = v.reloaded([row('A'), row('B'), row('C')], ['C']);
+      expect((fresh.query, fresh.sort, fresh.transferFilter), ('b', UserSort.surplus, TransferFilter.notRecorded));
+      expect(fresh.selected, {'C'});
+      expect(fresh.all.length, 3);
     });
   });
 
@@ -503,33 +571,118 @@ void main() {
       expect(find.text('2,650'), findsWidgets);
     });
 
-    testWidgets(
-        'on a phone the table scrolls sideways instead of squeezing, with no overflow',
-        (tester) async {
-      await pump(tester, const UserTableScreen(reportId: 'r1'),
-          size: const Size(360, 780));
+    testWidgets('on a phone there is NO sideways scrolling: one card per user, nothing cut off', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
       expect(tester.takeException(), isNull);
-      final scroll = tester.widget<SingleChildScrollView>(
-          find.byKey(const Key('user-table-scroll')));
-      expect(scroll.scrollDirection, Axis.horizontal);
-      final table = tester.getSize(find
-          .descendant(
-              of: find.byKey(const Key('user-table-scroll')),
-              matching: find.byType(SizedBox))
-          .first);
-      expect(table.width, greaterThan(900)); // wider than the 360px screen
-      final horizontal = find.descendant(
-          of: find.byKey(const Key('user-table-scroll')),
-          matching: find.byType(Scrollable));
-      await tester.ensureVisible(find.byKey(const Key('user-table-scroll')));
+      expect(find.byKey(const Key('user-table-scroll')), findsNothing); // no wide table
+      final d = UserTableData.fromJson(realJson());
+      final first = d.rows.firstWhere((r) => r.username == '01REVANTHSM999');
+      final card = find.byKey(Key('user-row-${first.userId}'));
+      expect(card, findsOneWidget);
+      // the card shows the name and the three real figures, all inside the screen width
+      expect(find.descendant(of: card, matching: find.text('01REVANTHSM999')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('Surplus')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('Weekly P/L')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('Transferred')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('₹4,118.00')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('150')), findsOneWidget);
+      final box = tester.getRect(card);
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(360));
+      // (the search box has its own tiny horizontal scrollable for typing; a table/list one would be a real scroll)
+      expect(find.byType(SingleChildScrollView).evaluate().where((e) => (e.widget as SingleChildScrollView).scrollDirection == Axis.horizontal), isEmpty);
+      expect(find.byType(ListView).evaluate().where((e) => (e.widget as ListView).scrollDirection == Axis.horizontal), isEmpty);
+    });
+
+    testWidgets('on a phone the totals show all four figures without scrolling', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
+      final totals = find.byKey(const Key('user-table-totals'));
+      for (final caption in ['Users', 'Surplus', 'Weekly P/L', 'Transferred']) {
+        expect(find.descendant(of: totals, matching: find.text(caption)), findsOneWidget, reason: caption);
+      }
+      expect(find.descendant(of: totals, matching: find.text('348')), findsOneWidget);
+      expect(find.descendant(of: totals, matching: find.text('₹570,681.00')), findsOneWidget);
+      expect(tester.getRect(totals).right, lessThanOrEqualTo(360));
+    });
+
+    testWidgets('on a phone the filters live in a sheet with a count badge, and apply as you change them', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
+      expect(find.byKey(const Key('filter-surplus')), findsNothing); // not taking room on the page
+      await tester.tap(find.byKey(const Key('filters-button')));
       await tester.pumpAndSettle();
-      expect(
-          tester.state<ScrollableState>(horizontal.first).position.pixels, 0);
-      await tester.drag(find.byKey(const Key('sort-username')),
-          const Offset(-600, 0)); // grab the header row
+      expect(find.byKey(const Key('filter-surplus')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('filter-transfer')));
       await tester.pumpAndSettle();
-      expect(tester.state<ScrollableState>(horizontal.first).position.pixels,
-          greaterThan(300)); // it really scrolled
+      await tester.tap(find.text('Recorded').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Show 3 users'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('filters-done')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('filter-surplus')), findsNothing); // sheet closed
+      expect(find.text('3 of 348 users'), findsOneWidget);
+      expect(find.text('Matching search / filters'), findsOneWidget);
+      expect(find.descendant(of: find.byType(Badge), matching: find.text('1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('filters-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('filters-clear')));
+      await tester.pumpAndSettle();
+      expect(find.text('Show 348 users'), findsOneWidget);
+    });
+
+    testWidgets('on a phone the sort menu sorts and reverses', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
+      Future<void> pick(String key) async {
+        await tester.tap(find.byKey(const Key('sort-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key(key)));
+        await tester.pumpAndSettle();
+      }
+
+      final d = UserTableData.fromJson(realJson());
+      final top = d.rows.reduce((a, b) => (a.surplusBonus ?? -1) >= (b.surplusBonus ?? -1) ? a : b);
+      await pick('sort-menu-surplus'); // ascending
+      await pick('sort-menu-surplus'); // again = descending: the biggest surplus first
+      expect(find.byKey(Key('user-row-${top.userId}')), findsOneWidget);
+    });
+
+    testWidgets('on a phone tapping a card selects it', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
+      final first = UserTableData.fromJson(realJson()).rows.firstWhere((r) => r.username == '01REVANTHSM999');
+      await tester.tap(find.byKey(Key('user-row-${first.userId}')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 selected'), findsOneWidget);
+      expect(tester.widget<Checkbox>(find.byKey(Key('check-${first.userId}'))).value, isTrue);
+      expect(find.text('Selected'), findsOneWidget); // the Selected totals block
+    });
+
+    for (final size in const [Size(320, 568), Size(360, 740), Size(430, 932)]) {
+      testWidgets('no overflow on a ${size.width.toInt()}px phone with large text, with selection and filters', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(ChangeNotifierProvider<ReportRepository>.value(
+          value: repo,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.4)), child: child!),
+            home: const UserTableScreen(reportId: 'r1'),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('select-all-filtered')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('filters-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('filters-done')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a tablet-width screen also gets cards, not a squeezed table', (tester) async {
+      await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(820, 1200));
+      expect(find.byKey(const Key('user-table-scroll')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -605,10 +758,213 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('View User Table'), findsOneWidget);
+      expect(find.text('RM Report'), findsOneWidget);
       await tester.tap(find.byKey(const Key('user-table-r1')));
       await tester.pumpAndSettle();
       expect(opened, 'r1');
+    });
+  });
+}
+
+
+// The saved checkbox selection. `_Backend.ticked` plays the database: it outlives every screen and repository.
+void selectionTests() {
+  group('saved checkbox selection', () {
+    late _Backend backend;
+
+    setUp(() {
+      dotenv.testLoad(fileInput: '');
+      FilePicker.platform = _SavePicker();
+      backend = _Backend(realJson());
+    });
+
+    /// A brand-new app instance (own Dio, own repository) talking to the same server: "force-close and reopen",
+    /// or "log in again".
+    ReportRepository newApp() {
+      final api = ApiClient(
+          dio: Dio(BaseOptions(baseUrl: 'http://fake/api/v1'))
+            ..transformer = SyncTransformer()
+            ..httpClientAdapter = backend);
+      return ReportRepository(
+        reportsApi: ReportsApiService(api),
+        bonusApi: BonusApiService(api),
+        referralsApi: ReferralsApiService(api),
+        usersApi: UsersApiService(api),
+        settingsApi: SettingsApiService(api),
+        whatsappApi: WhatsAppApiService(api),
+      );
+    }
+
+    Future<void> open(WidgetTester tester, ReportRepository repo,
+        {Size size = const Size(1280, 2400)}) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(ChangeNotifierProvider<ReportRepository>.value(
+        value: repo,
+        child: MaterialApp(theme: AppTheme.light, home: const UserTableScreen(reportId: 'r1')),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('Reports'))));
+      await tester.pumpAndSettle();
+    }
+
+    final rows = UserTableData.fromJson(realJson()).rows;
+    final first = rows.firstWhere((r) => r.username == '01REVANTHSM999');
+    final second = rows.firstWhere((r) => r.username == '02YOGI999');
+
+    Future<void> tapCheck(WidgetTester tester, UserTableRow r) async {
+      await tester.tap(find.byKey(Key('check-${r.userId}')));
+      await tester.pumpAndSettle();
+    }
+
+    bool checked(WidgetTester tester, UserTableRow r) =>
+        tester.widget<Checkbox>(find.byKey(Key('check-${r.userId}'))).value == true;
+
+    testWidgets('a tick is saved at once, and is still there after leaving and reopening the report', (tester) async {
+      final repo = newApp();
+      await open(tester, repo);
+      await tapCheck(tester, first);
+      expect(backend.calls, contains('PUT /reports/r1/user-table/selection')); // saved immediately, no Save button
+      expect(backend.ticked, {first.userId});
+      expect(find.text('Saved'), findsOneWidget);
+
+      await close(tester); // navigate away
+      await open(tester, repo); // reopen the same report
+      expect(checked(tester, first), isTrue);
+      expect(find.textContaining('1 selected'), findsOneWidget);
+      expect(find.text('Selected'), findsOneWidget); // the Selected totals block is back as well
+    });
+
+    testWidgets('a tick survives a force-close and a new login (a new app instance)', (tester) async {
+      await open(tester, newApp());
+      await tapCheck(tester, first);
+      await tapCheck(tester, second);
+      await close(tester);
+
+      await open(tester, newApp()); // nothing is kept in the app: it all comes from the server
+      expect(checked(tester, first), isTrue);
+      expect(checked(tester, second), isTrue);
+      expect(find.textContaining('2 selected'), findsOneWidget);
+    });
+
+    testWidgets('unticking is saved too', (tester) async {
+      final repo = newApp();
+      await open(tester, repo);
+      await tapCheck(tester, first);
+      await tapCheck(tester, first);
+      expect(backend.ticked, isEmpty);
+      await close(tester);
+      await open(tester, repo);
+      expect(checked(tester, first), isFalse);
+    });
+
+    testWidgets('Select all ticks every matching user in ONE save; Deselect all clears the report', (tester) async {
+      final repo = newApp();
+      await open(tester, repo);
+      await tester.tap(find.byKey(const Key('select-all-filtered')));
+      await tester.pumpAndSettle();
+      expect(backend.ticked.length, 348);
+      expect(backend.calls.where((c) => c.startsWith('PUT')).length, 1);
+      await close(tester);
+      await open(tester, newApp());
+      expect(find.textContaining('348 selected'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('clear-selection')));
+      await tester.pumpAndSettle();
+      expect(backend.calls, contains('DELETE /reports/r1/user-table/selection'));
+      expect(backend.ticked, isEmpty);
+      await close(tester);
+      await open(tester, newApp());
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('search, sorting and filters do not lose the ticks', (tester) async {
+      await open(tester, newApp());
+      await tapCheck(tester, first);
+
+      await tester.enterText(find.byType(TextField).first, 'SACHIN');
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('check-${first.userId}')), findsNothing); // hidden by the search ...
+      expect(find.textContaining('1 selected'), findsOneWidget); // ... but still ticked
+      await tester.tap(find.byKey(const Key('select-all-filtered')));
+      await tester.pumpAndSettle();
+      expect(backend.ticked.contains(first.userId), isTrue);
+      expect(backend.ticked.length, greaterThan(1));
+
+      await tester.enterText(find.byType(TextField).first, '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sort-surplus_bonus')));
+      await tester.pumpAndSettle();
+      expect(backend.ticked.contains(first.userId), isTrue);
+      await tester.tap(find.byKey(const Key('sort-username')));
+      await tester.pumpAndSettle();
+      expect(checked(tester, first), isTrue);
+    });
+
+    testWidgets('pull-to-refresh / reload keeps the ticks and the search', (tester) async {
+      await open(tester, newApp(), size: const Size(360, 780));
+      await tapCheck(tester, first);
+      await tester.enterText(find.byType(TextField).first, '01REV');
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(const Key('user-table-week')), const Offset(0, 500));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.calls.where((c) => c == 'GET /reports/r1/user-table').length, 2);
+      expect(checked(tester, first), isTrue);
+      expect(find.textContaining('1 of 348'), findsWidgets); // the search is still applied
+    });
+
+    testWidgets('a failed save is undone on screen and the admin is told', (tester) async {
+      await open(tester, newApp());
+      backend.failSaves = true;
+      await tapCheck(tester, first);
+      expect(checked(tester, first), isFalse); // never shows a tick that is not stored
+      expect(find.textContaining('Could not save the selection'), findsOneWidget);
+      expect(backend.ticked, isEmpty);
+      backend.failSaves = false;
+      await tester.pump(const Duration(seconds: 5));
+      await tapCheck(tester, first);
+      expect(backend.ticked, {first.userId});
+    });
+
+    testWidgets('a tick is not a transfer: Transferred Bonus and the totals are unchanged', (tester) async {
+      final before = UserTableData.fromJson(realJson());
+      await open(tester, newApp());
+      await tapCheck(tester, first);
+      final after = UserTableData.fromJson({...realJson(), 'selected_user_ids': backend.ticked.toList()});
+      expect(after.rows.map((r) => r.transferredBonus), before.rows.map((r) => r.transferredBonus));
+      expect(UserTableTotals.of(after.rows).transferred, UserTableTotals.of(before.rows).transferred);
+      expect(backend.calls.where((c) => c.startsWith('POST') || c.startsWith('PATCH')), isEmpty);
+    });
+
+    testWidgets('phone: the saved ticks come back, and a card opens to show every RM REPORT column', (tester) async {
+      final repo = newApp();
+      await open(tester, repo, size: const Size(360, 780));
+      await tapCheck(tester, first);
+      await close(tester);
+      await open(tester, repo, size: const Size(360, 780));
+      expect(checked(tester, first), isTrue);
+
+      expect(find.byKey(Key('details-${first.userId}')), findsNothing);
+      await tester.tap(find.byKey(Key('expand-${first.userId}')));
+      await tester.pumpAndSettle();
+      final details = find.byKey(Key('details-${first.userId}'));
+      for (final label in ['Client Activity', 'Actual Bonus', 'Default Bonus']) {
+        expect(find.descendant(of: details, matching: find.text(label)), findsOneWidget);
+      }
+      // the other five are on the card itself: Username, Surplus, Weekly P/L, Transferred, Checkbox
+      expect(find.text('Surplus'), findsWidgets);
+      expect(find.text('Weekly P/L'), findsWidgets);
+      expect(find.text('Transferred'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(Key('expand-${first.userId}')));
+      await tester.pumpAndSettle();
+      expect(details, findsNothing);
     });
   });
 }

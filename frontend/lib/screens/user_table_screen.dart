@@ -35,6 +35,13 @@ class _UserTableScreenState extends State<UserTableScreen> {
   String? _error;
   final _search = TextEditingController();
 
+  /// Saves of the checkbox selection run one after another (in the order the admin made them).
+  Future<void> _saveQueue = Future<void>.value();
+  int _saving = 0;
+
+  /// Cards whose extra RM REPORT columns are open (phone layout).
+  final Set<String> _expanded = {};
+
   @override
   void initState() {
     super.initState();
@@ -53,12 +60,16 @@ class _UserTableScreenState extends State<UserTableScreen> {
       _error = null;
     });
     try {
-      final data =
-          await context.read<ReportRepository>().getUserTable(widget.reportId);
+      final repo = context.read<ReportRepository>();
+      await _saveQueue; // never read the saved selection while a tick of ours is still on its way
+      final data = await repo.getUserTable(widget.reportId);
       if (!mounted) return;
       setState(() {
         _data = data;
-        _view = UserTableView(data.rows);
+        // The ticks always come from the server (they survive leaving the screen, a restart and a new login);
+        // the admin's search / sort / filters survive a refresh.
+        _view = _view?.reloaded(data.rows, data.selectedUserIds) ??
+            UserTableView(data.rows, initialSelected: data.selectedUserIds);
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -71,6 +82,71 @@ class _UserTableScreenState extends State<UserTableScreen> {
   }
 
   void _change(VoidCallback fn) => setState(fn);
+
+  /// Ticks / unticks on screen at once, then saves it (so a change is never lost by leaving the screen).
+  /// [mutate] changes the view and returns the ids it changed. If the save fails the change is undone and
+  /// the admin is told, so the screen never shows a tick that is not stored.
+  void _select(List<String> Function(UserTableView v) mutate, {required bool on}) {
+    final view = _view!;
+    late List<String> ids;
+    setState(() {
+      ids = mutate(view);
+      if (ids.isNotEmpty) _saving++;
+    });
+    if (ids.isEmpty) return;
+    _persist(ids, on: on, clearAll: false);
+  }
+
+  void _toggle(String userId) {
+    final on = !_view!.selected.contains(userId);
+    _select((v) {
+      v.toggle(userId);
+      return [userId];
+    }, on: on);
+  }
+
+  /// Deselect all: unticks every user of THIS report (also those a filter is hiding).
+  void _deselectAll() {
+    late List<String> ids;
+    setState(() {
+      ids = _view!.clearSelection();
+      if (ids.isNotEmpty) _saving++;
+    });
+    if (ids.isEmpty) return;
+    _persist(ids, on: false, clearAll: true);
+  }
+
+  void _persist(List<String> ids, {required bool on, required bool clearAll}) {
+    final repo = context.read<ReportRepository>();
+    final reportId = widget.reportId;
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        if (clearAll) {
+          await repo.clearUserTableSelection(reportId);
+        } else {
+          await repo.setUserTableSelection(reportId, ids, selected: on);
+        }
+        if (mounted) setState(() => _saving--);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _saving--;
+          final v = _view;
+          if (v != null) {
+            // undo exactly what this save would have stored
+            on ? v.selected.removeAll(ids) : v.selected.addAll(ids);
+          }
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(
+              'Could not save the selection (${e is ApiException ? e.userMessage : 'no connection'}). Please try again.',
+            ),
+          ));
+      }
+    });
+  }
 
   Future<void> _export() {
     final d = _data!;
@@ -85,6 +161,10 @@ class _UserTableScreenState extends State<UserTableScreen> {
     );
   }
 
+  /// At least this wide, the RM REPORT table (8 columns) fits without sideways scrolling. Narrower
+  /// screens (every phone, small tablets) get one card per user instead, so nothing is ever cut off.
+  static const _tableMinWidth = 1000.0;
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -93,34 +173,40 @@ class _UserTableScreenState extends State<UserTableScreen> {
       body: _loading
           ? const LoadingView(message: 'Loading users…')
           : _error != null || data == null
-              ? ErrorView(
-                  message: _error ?? 'Could not load the table.',
-                  onRetry: _load)
-              : _content(data, _view!),
+              ? ErrorView(message: _error ?? 'Could not load the table.', onRetry: _load)
+              : LayoutBuilder(
+                  builder: (context, constraints) =>
+                      _content(data, _view!, wide: constraints.maxWidth >= _tableMinWidth),
+                ),
     );
   }
 
-  Widget _content(UserTableData data, UserTableView view) {
+  Widget _content(UserTableData data, UserTableView view, {required bool wide}) {
     final rows = view.pageRows; // also clamps the page
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.all(AppSpacing.md),
+        // Pull-to-refresh must also work when few rows (a search) make the list shorter than the screen.
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.all(wide ? AppSpacing.md : AppSpacing.sm + 4),
         children: [
-          _header(data),
-          const SizedBox(height: AppSpacing.md),
+          _header(data, wide: wide),
+          const SizedBox(height: AppSpacing.sm + 2),
           _totals(view),
-          const SizedBox(height: AppSpacing.md),
-          _toolbar(data, view),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: AppSpacing.sm + 2),
+          wide ? _toolbarWide(view) : _toolbarCompact(view),
+          const SizedBox(height: AppSpacing.xs),
           _selectionBar(view),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: _table(data, view, rows),
-            ),
-          ),
+          if (wide)
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: _table(data, view, rows),
+              ),
+            )
+          else
+            _cardList(data, view, rows),
           const SizedBox(height: AppSpacing.sm),
           _pager(view),
           const SizedBox(height: AppSpacing.xl),
@@ -131,31 +217,46 @@ class _UserTableScreenState extends State<UserTableScreen> {
 
   // --- header -----------------------------------------------------------------------------------------
 
-  Widget _header(UserTableData d) {
+  Widget _header(UserTableData d, {required bool wide}) {
     final small = Theme.of(context).textTheme.bodySmall;
     return AppCard(
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.sm + 4, AppSpacing.sm + 4, AppSpacing.sm + 4),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            d.weekLabel ?? 'Report',
-            key: const Key('user-table-week'),
-            style: Theme.of(context)
-                .textTheme
-                .titleLarge
-                ?.copyWith(fontWeight: FontWeight.w600),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  d.weekLabel ?? 'Report',
+                  key: const Key('user-table-week'),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text('Weekly report: ${d.fileName.isEmpty ? '—' : d.fileName}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                Text(
+                  d.carryForwardFileName == null
+                      ? 'Surplus PDF: not uploaded'
+                      : 'Surplus PDF: ${d.carryForwardFileName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: small?.copyWith(color: d.carryForwardFileName == null ? AppTheme.textMuted : kCarryForwardColor),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 4),
-          Text('Weekly report: ${d.fileName.isEmpty ? '—' : d.fileName}',
-              style: small),
-          Text(
-            d.carryForwardFileName == null
-                ? 'Surplus PDF: not uploaded for this week'
-                : 'Surplus PDF: ${d.carryForwardFileName}',
-            style: small?.copyWith(
-                color: d.carryForwardFileName == null
-                    ? AppTheme.textMuted
-                    : kCarryForwardColor),
+          const SizedBox(width: AppSpacing.sm),
+          Tooltip(
+            message: 'Exports the whole week (${d.rows.length} users) as CSV',
+            child: OutlinedButton.icon(
+              key: const Key('user-table-export'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
+              onPressed: d.rows.isEmpty ? null : _export,
+              icon: const Icon(Icons.download_outlined, size: 18),
+              label: const Text('CSV'),
+            ),
           ),
         ],
       ),
@@ -164,225 +265,427 @@ class _UserTableScreenState extends State<UserTableScreen> {
 
   // --- totals ----------------------------------------------------------------------------------------
 
+  /// One block per scope (all / matching the filters / selected): a small title, then four figures that
+  /// always fit the screen (a long figure scales down instead of being cut off).
   Widget _totals(UserTableView view) {
-    final lines = <(String, UserTableTotals)>[
+    final scopes = <(String, UserTableTotals)>[
       ('All users in this week', view.totalsAll),
-      if (view.filtersActive)
-        ('Matching search / filters', view.totalsFiltered),
+      if (view.filtersActive) ('Matching search / filters', view.totalsFiltered),
       if (view.selected.isNotEmpty) ('Selected', view.totalsSelected),
     ];
-    Widget cell(String text,
-            {bool bold = false,
-            Color? color,
-            Alignment align = Alignment.centerRight}) =>
-        Align(
-          alignment: align,
-          child: Text(text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
-                  color: color)),
-        );
-    return AppCard(
-      key: const Key('user-table-totals'),
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md, vertical: AppSpacing.sm + 2),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 560),
-          child: Table(
-            columnWidths: const {
-              0: FlexColumnWidth(2.4),
-              1: FlexColumnWidth(0.9)
-            },
-            defaultColumnWidth: const FlexColumnWidth(1.6),
+
+    Widget stat(String caption, String value, {Color? color}) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TableRow(children: [
-                for (final (i, h) in [
-                  'Totals',
-                  'Users',
-                  'Surplus Bonus',
-                  'Weekly P/L',
-                  'Transferred Bonus'
-                ].indexed)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: cell(h.toUpperCase(),
-                        color: AppTheme.textMuted,
-                        align: i == 0
-                            ? Alignment.centerLeft
-                            : Alignment.centerRight),
-                  ),
-              ]),
-              for (final (label, t) in lines)
-                TableRow(
-                  key: ValueKey('totals-$label'),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child:
-                          cell(label, bold: true, align: Alignment.centerLeft),
-                    ),
-                    cell('${t.users}'),
-                    cell(
-                        t.surplusCount == 0
-                            ? '—'
-                            : Formatters.rupees(t.surplus),
-                        color: kCarryForwardColor,
-                        bold: true),
-                    cell(
-                        t.weeklyPlCount == 0
-                            ? '—'
-                            : Formatters.signed(t.weeklyPl),
-                        color: t.weeklyPlCount == 0
-                            ? null
-                            : Figure.signColor(t.weeklyPl),
-                        bold: true),
-                    cell(
-                        t.transferredCount == 0
-                            ? '—'
-                            : Formatters.points(t.transferred),
-                        color: t.transferredCount == 0 ? null : AppTheme.blue,
-                        bold: true),
-                  ],
-                ),
+              Text(caption, maxLines: 1, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value, maxLines: 1, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: color)),
+              ),
             ],
           ),
-        ),
+        );
+
+    return AppCard(
+      key: const Key('user-table-totals'),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm + 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, (label, t)) in scopes.indexed) ...[
+            if (i > 0) const Divider(height: AppSpacing.md),
+            Text(label, key: ValueKey('totals-$label'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              stat('Users', '${t.users}'),
+              stat('Surplus', t.surplusCount == 0 ? '—' : Formatters.rupees(t.surplus), color: kCarryForwardColor),
+              stat('Weekly P/L', t.weeklyPlCount == 0 ? '—' : Formatters.signed(t.weeklyPl),
+                  color: t.weeklyPlCount == 0 ? null : Figure.signColor(t.weeklyPl)),
+              stat('Transferred', t.transferredCount == 0 ? '—' : Formatters.points(t.transferred),
+                  color: t.transferredCount == 0 ? null : AppTheme.blue),
+            ]),
+          ],
+        ],
       ),
     );
   }
 
-  // --- search + filters + export --------------------------------------------------------------------------
+  // --- search + filters + sort -------------------------------------------------------------------------
 
-  Widget _toolbar(UserTableData data, UserTableView view) {
-    Widget dropdown<T extends Enum>(Key key, String label, T value,
-        List<T> values, String Function(T) text, void Function(T) onChanged) {
-      return SizedBox(
-        width: 170,
-        child: DropdownButtonFormField<T>(
-          key: key,
-          initialValue: value,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: label, isDense: true),
-          items: [
-            for (final v in values)
-              DropdownMenuItem(
-                  value: v,
-                  child: Text(text(v), overflow: TextOverflow.ellipsis))
-          ],
-          onChanged: (v) {
-            if (v != null) _change(() => onChanged(v));
-          },
+  Widget _searchField(UserTableView view) => TextField(
+        key: const Key('user-table-search'),
+        controller: _search,
+        decoration: InputDecoration(
+          hintText: 'Search username / client ID',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: view.query.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Clear search',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    _search.clear();
+                    _change(() {
+                      view.query = '';
+                      view.resetPage();
+                    });
+                  },
+                ),
         ),
+        onChanged: (v) => _change(() {
+          view.query = v;
+          view.resetPage();
+        }),
+      );
+
+  /// The three filter dropdowns and "Selected only", shared by the wide toolbar and the phone sheet.
+  /// [apply] runs the change (and refreshes whoever shows these controls).
+  List<Widget> _filterControls(UserTableView view, void Function(VoidCallback) apply) {
+    Widget dropdown<T extends Enum>(
+        Key key, String label, T value, List<T> values, String Function(T) text, void Function(T) onChanged) {
+      return DropdownButtonFormField<T>(
+        key: key,
+        initialValue: value,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label, isDense: true),
+        items: [for (final v in values) DropdownMenuItem(value: v, child: Text(text(v), overflow: TextOverflow.ellipsis))],
+        onChanged: (v) {
+          if (v != null) apply(() => onChanged(v));
+        },
       );
     }
 
+    return [
+      dropdown<SurplusFilter>(const Key('filter-surplus'), 'Surplus Bonus', view.surplusFilter, SurplusFilter.values,
+          (v) => v.label, (v) {
+        view.surplusFilter = v;
+        view.resetPage();
+      }),
+      dropdown<PlFilter>(const Key('filter-pl'), 'Weekly P/L', view.plFilter, PlFilter.values, (v) => v.label, (v) {
+        view.plFilter = v;
+        view.resetPage();
+      }),
+      dropdown<TransferFilter>(
+          const Key('filter-transfer'), 'Transferred', view.transferFilter, TransferFilter.values, (v) => v.label, (v) {
+        view.transferFilter = v;
+        view.resetPage();
+      }),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilterChip(
+          key: const Key('filter-selected'),
+          label: const Text('Selected only'),
+          selected: view.selectedOnly,
+          onSelected: (v) => apply(() {
+            view.selectedOnly = v;
+            view.resetPage();
+          }),
+        ),
+      ),
+    ];
+  }
+
+  void _clearFilters(UserTableView view) {
+    _search.clear();
+    view
+      ..query = ''
+      ..surplusFilter = SurplusFilter.all
+      ..plFilter = PlFilter.all
+      ..transferFilter = TransferFilter.all
+      ..selectedOnly = false
+      ..resetPage();
+  }
+
+  /// Desktop: search on one line, the filters inline underneath.
+  Widget _toolbarWide(UserTableView view) {
+    final controls = _filterControls(view, _change);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              key: const Key('user-table-search'),
-              controller: _search,
-              decoration: InputDecoration(
-                hintText: 'Search username / client ID',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: view.query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const Icon(Icons.close),
-                        onPressed: () {
-                          _search.clear();
-                          _change(() {
-                            view.query = '';
-                            view.resetPage();
-                          });
-                        },
-                      ),
-              ),
-              onChanged: (v) => _change(() {
-                view.query = v;
-                view.resetPage();
-              }),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Tooltip(
-            message:
-                'Exports the whole week (${data.rows.length} users) as CSV',
-            child: OutlinedButton.icon(
-              key: const Key('user-table-export'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-              onPressed: data.rows.isEmpty ? null : _export,
-              icon: const Icon(Icons.download_outlined, size: 20),
-              label: const Text('CSV'),
-            ),
-          ),
-        ]),
+        _searchField(view),
         const SizedBox(height: AppSpacing.sm),
         Wrap(
           spacing: AppSpacing.sm,
           runSpacing: AppSpacing.sm,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            dropdown<SurplusFilter>(
-                const Key('filter-surplus'),
-                'Surplus Bonus',
-                view.surplusFilter,
-                SurplusFilter.values,
-                (v) => v.label, (v) {
-              view.surplusFilter = v;
-              view.resetPage();
-            }),
-            dropdown<PlFilter>(const Key('filter-pl'), 'Weekly P/L',
-                view.plFilter, PlFilter.values, (v) => v.label, (v) {
-              view.plFilter = v;
-              view.resetPage();
-            }),
-            dropdown<TransferFilter>(
-                const Key('filter-transfer'),
-                'Transferred',
-                view.transferFilter,
-                TransferFilter.values,
-                (v) => v.label, (v) {
-              view.transferFilter = v;
-              view.resetPage();
-            }),
-            FilterChip(
-              key: const Key('filter-selected'),
-              label: const Text('Selected only'),
-              selected: view.selectedOnly,
-              onSelected: (v) => _change(() {
-                view.selectedOnly = v;
-                view.resetPage();
-              }),
-            ),
+            for (final c in controls.take(3)) SizedBox(width: 190, child: c),
+            controls.last,
             if (view.filtersActive)
               TextButton.icon(
                 key: const Key('filters-clear'),
-                onPressed: () {
-                  _search.clear();
-                  _change(() {
-                    view.query = '';
-                    view.surplusFilter = SurplusFilter.all;
-                    view.plFilter = PlFilter.all;
-                    view.transferFilter = TransferFilter.all;
-                    view.selectedOnly = false;
-                    view.resetPage();
-                  });
-                },
+                onPressed: () => _change(() => _clearFilters(view)),
                 icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
                 label: const Text('Clear filters'),
               ),
           ],
         ),
       ],
+    );
+  }
+
+  int _activeFilters(UserTableView v) =>
+      (v.surplusFilter != SurplusFilter.all ? 1 : 0) +
+      (v.plFilter != PlFilter.all ? 1 : 0) +
+      (v.transferFilter != TransferFilter.all ? 1 : 0) +
+      (v.selectedOnly ? 1 : 0);
+
+  /// Phone: search plus two icon buttons (sort, filters). The filters live in a bottom sheet, so they take
+  /// no room on the page.
+  Widget _toolbarCompact(UserTableView view) {
+    final active = _activeFilters(view);
+    return Row(children: [
+      Expanded(child: _searchField(view)),
+      const SizedBox(width: AppSpacing.xs),
+      PopupMenuButton<UserSort>(
+        key: const Key('sort-menu'),
+        tooltip: 'Sort',
+        icon: const Icon(Icons.swap_vert),
+        onSelected: (c) => _change(() => view.toggleSort(c)),
+        itemBuilder: (_) => [
+          for (final (c, label) in const [
+            (UserSort.username, 'Username'),
+            (UserSort.surplus, 'Surplus Bonus'),
+            (UserSort.weeklyPl, 'Weekly P/L'),
+            (UserSort.transferred, 'Transferred Bonus'),
+          ])
+            PopupMenuItem(
+              key: Key('sort-menu-${c.name}'),
+              value: c,
+              child: Row(children: [
+                Expanded(child: Text(label)),
+                if (view.sort == c) Icon(view.ascending ? Icons.arrow_upward : Icons.arrow_downward, size: 16, color: AppTheme.blue),
+              ]),
+            ),
+        ],
+      ),
+      Badge(
+        isLabelVisible: active > 0,
+        label: Text('$active'),
+        child: IconButton(
+          key: const Key('filters-button'),
+          tooltip: 'Filters',
+          icon: const Icon(Icons.tune),
+          onPressed: () => _openFilterSheet(view),
+        ),
+      ),
+    ]);
+  }
+
+  Future<void> _openFilterSheet(UserTableView view) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheet) {
+          void apply(VoidCallback fn) {
+            _change(fn); // the list behind the sheet updates as you change a filter
+            setSheet(() {});
+          }
+
+          final controls = _filterControls(view, apply);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+                AppSpacing.md, 0, AppSpacing.md, AppSpacing.md + MediaQuery.of(sheetContext).viewInsets.bottom),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  const Expanded(child: Text('Filters', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
+                  TextButton(
+                    key: const Key('filters-clear'),
+                    onPressed: view.filtersActive ? () => apply(() => _clearFilters(view)) : null,
+                    child: const Text('Clear all'),
+                  ),
+                ]),
+                const SizedBox(height: AppSpacing.sm),
+                for (final c in controls.take(3)) ...[c, const SizedBox(height: AppSpacing.sm + 2)],
+                controls.last,
+                const SizedBox(height: AppSpacing.sm),
+                FilledButton(
+                  key: const Key('filters-done'),
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  child: Text('Show ${view.filtered.length} users'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // --- phone: one card per user ---------------------------------------------------------------------------
+
+  Widget _cardList(UserTableData data, UserTableView view, List<UserTableRow> rows) {
+    if (rows.isEmpty) {
+      return AppCard(
+        child: Text(
+          view.all.isEmpty ? 'This report has no users.' : 'No users match the search and filters.',
+          key: const Key('user-table-empty'),
+          style: const TextStyle(color: AppTheme.textMuted),
+        ),
+      );
+    }
+    final missing = [for (final c in data.columns) if (!c.available) c.label];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final r in rows) _userCard(view, r),
+        if (missing.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.info_outline, size: 14, color: AppTheme.textMuted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${missing.join(', ')}: not defined in the app yet (blank in each card\'s details).',
+                  key: const Key('user-table-missing-columns'),
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                ),
+              ),
+            ]),
+          ),
+      ],
+    );
+  }
+
+  Widget _userCard(UserTableView view, UserTableRow r) {
+    final isSelected = view.selected.contains(r.userId);
+    final open = _expanded.contains(r.userId);
+    final surplus = CarryForwardDisplay.from(amount: r.surplusBonus, status: r.surplusStatus, money: Formatters.rupees);
+    const muted = TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600);
+
+    Widget stat(String caption, Widget value) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(caption, maxLines: 1, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+              const SizedBox(height: 2),
+              FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: value),
+            ],
+          ),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Material(
+        color: isSelected ? AppTheme.blue.withValues(alpha: 0.07) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: Key('user-row-${r.userId}'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _toggle(r.userId),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(4, 8, AppSpacing.sm + 4, AppSpacing.sm + 4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: isSelected ? AppTheme.blue.withValues(alpha: 0.35) : AppTheme.navy.withValues(alpha: 0.08)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Checkbox(
+                    key: Key('check-${r.userId}'),
+                    value: isSelected,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) => _toggle(r.userId),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(r.username,
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                        if (r.clientId != null && r.clientId!.isNotEmpty)
+                          Text('Client ID ${r.clientId}',
+                              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: Key('expand-${r.userId}'),
+                    tooltip: open ? 'Hide details' : 'All RM Report columns',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(open ? Icons.expand_less : Icons.expand_more, color: AppTheme.textMuted),
+                    onPressed: () => _change(() => open ? _expanded.remove(r.userId) : _expanded.add(r.userId)),
+                  ),
+                ]),
+                Padding(
+                  padding: const EdgeInsets.only(left: AppSpacing.sm + 4, top: 2),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    stat(
+                      'Surplus',
+                      Tooltip(
+                        message: surplus.note ?? 'Carry Forward Bonus (SURPLUS PDF)',
+                        child: Text(
+                          surplus.value,
+                          key: Key('surplus-${r.userId}'),
+                          style: TextStyle(fontWeight: FontWeight.w600, color: surplus.hasAmount ? kCarryForwardColor : AppTheme.textMuted),
+                        ),
+                      ),
+                    ),
+                    stat('Weekly P/L', r.weeklyPl == null ? const Text('—', style: muted) : Figure.signed(r.weeklyPl)),
+                    stat(
+                      'Transferred',
+                      r.transferredBonus == null
+                          ? const Tooltip(message: 'Not recorded', child: Text('—', style: muted))
+                          : Text(Formatters.points(r.transferredBonus!),
+                              style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.blue)),
+                    ),
+                  ]),
+                ),
+                if (open) _cardDetails(r),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The rest of the RM REPORT columns for one user (phone). The three the app has no definition for are
+  /// shown blank, with the reason, so every column of the report is visible and none is guessed.
+  Widget _cardDetails(UserTableRow r) {
+    final d = _data!;
+    Widget line(String key, String label, Widget value) {
+      final info = d.column(key);
+      final undefined = info != null && !info.available;
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted))),
+          if (undefined)
+            Tooltip(
+              message: info.source ?? 'Not defined in the app yet',
+              child: const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: Icon(Icons.info_outline, size: 14, color: AppTheme.textMuted),
+              ),
+            ),
+          value,
+        ]),
+      );
+    }
+
+    const dash = Text('—', style: TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600));
+    return Container(
+      key: Key('details-${r.userId}'),
+      margin: const EdgeInsets.only(left: AppSpacing.sm + 4, top: AppSpacing.sm),
+      padding: const EdgeInsets.only(top: 2),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: AppTheme.navy.withValues(alpha: 0.08)))),
+      child: Column(children: [
+        line('client_activity', 'Client Activity', dash),
+        line('actual_bonus', 'Actual Bonus', dash),
+        line('default_bonus', 'Default Bonus', dash),
+      ]),
     );
   }
 
@@ -402,10 +705,17 @@ class _UserTableScreenState extends State<UserTableScreen> {
             key: const Key('user-table-count'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (_saving > 0 || n > 0)
+            Row(mainAxisSize: MainAxisSize.min, key: const Key('selection-save-state'), children: [
+              Icon(_saving > 0 ? Icons.sync : Icons.cloud_done_outlined, size: 14, color: AppTheme.textMuted),
+              const SizedBox(width: 4),
+              Text(_saving > 0 ? 'Saving…' : 'Saved',
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
+            ]),
           if (matching > 0)
             TextButton(
               key: const Key('select-all-filtered'),
-              onPressed: () => _change(view.selectAllFiltered),
+              onPressed: () => _select((v) => v.selectAllFiltered(), on: true),
               child: Text(view.filtersActive
                   ? 'Select all $matching shown'
                   : 'Select all $matching'),
@@ -413,8 +723,8 @@ class _UserTableScreenState extends State<UserTableScreen> {
           if (n > 0)
             TextButton(
               key: const Key('clear-selection'),
-              onPressed: () => _change(view.clearSelection),
-              child: const Text('Clear selection'),
+              onPressed: _deselectAll,
+              child: const Text('Deselect all'),
             ),
         ],
       ),
@@ -518,8 +828,10 @@ class _UserTableScreenState extends State<UserTableScreen> {
             value: view.pageSelection,
             onChanged: view.pageRows.isEmpty
                 ? null
-                : (_) => _change(
-                    () => view.setPageSelected(view.pageSelection != true)),
+                : (_) {
+                    final on = view.pageSelection != true;
+                    _select((v) => v.setPageSelected(on), on: on);
+                  },
           ),
         ),
       );
@@ -589,7 +901,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
 
     return InkWell(
       key: Key('user-row-${r.userId}'),
-      onTap: () => _change(() => view.toggle(r.userId)),
+      onTap: () => _toggle(r.userId),
       child: Container(
         height: 56,
         decoration: BoxDecoration(
@@ -661,7 +973,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
             Checkbox(
               key: Key('check-${r.userId}'),
               value: isSelected,
-              onChanged: (_) => _change(() => view.toggle(r.userId)),
+              onChanged: (_) => _toggle(r.userId),
             ),
           ),
           cell(

@@ -13,7 +13,8 @@ Surplus Bonus     Carry Forward Bonus from the SURPLUS PDF linked to this week (
 Weekly P/L        this week's win/loss (weekly_change, i.e. current total - previous total)
 Actual Bonus      NOT DEFINED in the app            -> left blank
 Default Bonus     NOT DEFINED in the app            -> left blank
-Checkbox          a selection made on screen; nothing is stored -> blank in the export
+Checkbox          the admin's saved tick-mark for this user in THIS report (user_table_selections); only a
+                  tick-mark - never a payment/transfer status. "Yes" in the export when ticked, else blank
 Transferred Bonus coins the admin recorded as actually transferred (LR ledger); null = not recorded
 
 The three undefined columns are kept so the layout matches RM REPORT.pdf; they are filled once the business
@@ -26,6 +27,7 @@ from supabase import Client
 
 from app.schemas.user_table import UserTable, UserTableColumn, UserTableRow, UserTableTotals
 from app.services import carry_forward_service
+from app.services import user_table_selection_service as selection
 from app.services.backup_service import _csv, _text
 from app.services.carry_forward_service import annotate_carry_forward
 from app.services.lr_service import annotate_lr
@@ -45,7 +47,7 @@ COLUMNS: List[UserTableColumn] = [
     UserTableColumn(key="weekly_pl", label="Weekly P/L", available=True, source="This week's win/loss"),
     UserTableColumn(key="actual_bonus", label="Actual Bonus", available=False, source=_UNDEFINED),
     UserTableColumn(key="default_bonus", label="Default Bonus", available=False, source=_UNDEFINED),
-    UserTableColumn(key="checkbox", label="Checkbox", available=True, source="Your selection on screen (not stored)"),
+    UserTableColumn(key="checkbox", label="Checkbox", available=True, source="Your saved tick-mark for this week (not a payment status)"),
     UserTableColumn(
         key="transferred_bonus", label="Transferred Bonus", available=True,
         source="Coins recorded as transferred for this week (blank = not recorded)",
@@ -92,6 +94,7 @@ def build_user_table(db: Client, owner_id: str, report: dict) -> UserTable:
         carry_forward_file_name=active["file_name"] if active else None,
         columns=COLUMNS,
         rows=rows,
+        selected_user_ids=selection.get_selected(db, owner_id, report_id, {r.user_id for r in rows}),
         totals=UserTableTotals(
             users=len(rows), surplus_total=surplus, surplus_count=surplus_n, weekly_pl_total=pl,
             weekly_pl_count=pl_n, transferred_total=sent, transferred_count=sent_n,
@@ -105,11 +108,12 @@ def user_table_csv(table: UserTable) -> str:
     def blank(value):
         return "" if value is None else value
 
+    ticked = set(table.selected_user_ids)
     return _csv(
         [c.label for c in COLUMNS],
         [
             [
-                _text(r.username), "", blank(r.surplus_bonus), blank(r.weekly_pl), "", "", "",
+                _text(r.username), "", blank(r.surplus_bonus), blank(r.weekly_pl), "", "", "Yes" if r.user_id in ticked else "",
                 blank(r.transferred_bonus),
             ]
             for r in table.rows

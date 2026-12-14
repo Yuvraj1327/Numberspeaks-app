@@ -583,7 +583,7 @@ class ReportCard extends StatelessWidget {
                 key: Key('user-table-${report.reportId}'),
                 onPressed: deleting ? null : onUserTable,
                 icon: const Icon(Icons.table_chart_outlined, size: 20),
-                label: const Text('View User Table'),
+                label: const Text('RM Report'),
               ),
             ],
           ],

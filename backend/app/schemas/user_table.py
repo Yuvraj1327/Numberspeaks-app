@@ -52,3 +52,19 @@ class UserTable(BaseModel):
     columns: List[UserTableColumn]
     rows: List[UserTableRow]
     totals: UserTableTotals
+    selected_user_ids: List[str] = Field(
+        default_factory=list,
+        description="Users ticked in this report's Checkbox column (saved per owner + report). Not a payment status.",
+    )
+
+
+class SelectionUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    user_ids: List[str] = Field(min_length=1, max_length=5000)
+    selected: bool = Field(description="True = tick these users, False = untick them.")
+
+
+class SelectionState(BaseModel):
+    report_id: str
+    user_ids: List[str]

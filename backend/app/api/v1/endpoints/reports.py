@@ -31,7 +31,7 @@ from app.schemas.report import ReportPeriodUpdate, ReportSummary, UploadReportRe
 from app.schemas.validation import ValidationSummary
 from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
-from app.services import carry_forward_service, referral_service, report_period_service
+from app.services import carry_forward_service, referral_service, report_period_service, user_table_selection_service
 from app.services.referral_service import restore_referrals, snapshot_referrals
 from app.services.pdf_extractor import PdfExtractionError, extract_records_from_pdf
 from app.services.sheet_import_service import import_sheet_referrals
@@ -328,6 +328,7 @@ def _extract_and_store(
             # The week's Carry Forward (SURPLUS) history moves to the replacing report instead of
             # being deleted with the old row.
             carry_forward_service.reattach_to_report(db, owner_id, old_report["id"], report_id)
+            user_table_selection_service.reattach_to_report(db, owner_id, old_report["id"], report_id)
             delete_report(db, owner_id, old_report)
         update_report_summary(db, owner_id, report_id, {"period_start": period_start, "period_end": period_end})
         restore_referrals(db, owner_id, report_id, kept)

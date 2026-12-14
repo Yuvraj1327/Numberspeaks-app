@@ -77,6 +77,8 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "created_at",
     ),
     # Every change of a week's dates (append-only audit).
+    # The ticked users of each week's User Table (a saved tick-mark only).
+    "user_table_selections": ("id", "report_id", "user_id", "created_at"),
     "report_period_edits": (
         "id", "report_id", "old_period_start", "old_period_end", "new_period_start", "new_period_end",
         "changed_at", "changed_timezone",

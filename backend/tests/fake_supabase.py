@@ -43,6 +43,7 @@ UNIQUES: Dict[str, List[Any]] = {
     "bonus_settings": [(("owner_id",), None)],
     "lr_bonus_ledger": [(("owner_id", "report_id", "user_id"), None)],
     "referrers": [(("owner_id", "user_id"), None)],
+    "user_table_selections": [(("owner_id", "report_id", "user_id"), None)],
     # mirrors cf_import_one_version, cf_import_one_active (partial) and cf_entry_one_per_import
     "carry_forward_imports": [(("report_id", "version"), None), (("report_id",), lambda r: r.get("status") == "active")],
     "carry_forward_entries": [(("import_id", "user_id"), None)],

@@ -55,7 +55,7 @@ def by_name(t):
 
 
 def snapshot(db):
-    return {k: [dict(r) for r in v] for k, v in db.tables.items()}
+    return {k: [dict(r) for r in v] for k, v in db.tables.items() if v}  # reading an empty table creates it in the fake
 
 
 # --- real data ------------------------------------------------------------------------------------------
