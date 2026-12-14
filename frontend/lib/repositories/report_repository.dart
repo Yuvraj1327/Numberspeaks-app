@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/date_correction.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
 import '../models/bonus_settings.dart';
@@ -93,6 +94,26 @@ class ReportRepository extends ChangeNotifier {
     final updated = await _reportsApi.updatePeriod(reportId, periodStart: periodStart, periodEnd: periodEnd);
     _changed();
     return updated;
+  }
+
+  /// Old vs new figures for a date change (writes nothing).
+  Future<CorrectionPreview> previewReportPeriod(String reportId,
+          {required String periodStart, required String periodEnd, String? firstReportMode}) =>
+      _reportsApi.previewPeriod(reportId, periodStart: periodStart, periodEnd: periodEnd, firstReportMode: firstReportMode);
+
+  /// Saves reviewed dates and recalculates every affected week. Results and reports change, so listeners are told.
+  Future<CorrectionResult> applyReportPeriod(String reportId,
+      {required String periodStart,
+      required String periodEnd,
+      required bool confirm,
+      String? token,
+      String? firstReportMode}) async {
+    try {
+      return await _reportsApi.applyPeriod(reportId,
+          periodStart: periodStart, periodEnd: periodEnd, confirm: confirm, token: token, firstReportMode: firstReportMode);
+    } finally {
+      _changed(); // even a stopped recalculation changed the dates / reopened weeks
+    }
   }
 
   Future<UploadReportResponse> uploadReport({

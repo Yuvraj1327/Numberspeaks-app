@@ -107,3 +107,19 @@ transfer status. Endpoints (all owner-scoped, 404 for another admin's report):
   PUT    /api/v1/reports/{id}/user-table/selection   {"user_ids": [...], "selected": true|false}
   DELETE /api/v1/reports/{id}/user-table/selection   (Deselect all)
 GET /reports/{id}/user-table also returns "selected_user_ids", and the CSV's Checkbox column is "Yes" for them.
+
+----------------------------------------------------------------------
+SMART DATE CORRECTION (report_date_corrections, report_date_correction_lines, date_correction_adjustments)
+----------------------------------------------------------------------
+Run supabase/smart_date_correction_schema.sql in the Supabase SQL editor (after user_table_selection_schema.sql),
+BEFORE deploying the backend. Additive and safe to re-run: three new tables (correction log, per-user before/after
+lines, transfer adjustments); lines and adjustments are append-only (trigger), RLS owner policies on all three.
+Endpoints (owner-scoped, 404 for another admin's report):
+  POST /api/v1/reports/{id}/period/preview   {"period_start","period_end","first_report_mode"?}  writes nothing
+  POST /api/v1/reports/{id}/period/apply     {"period_start","period_end","confirm","preview_token","first_report_mode"?}
+  GET  /api/v1/reports/{id}/date-corrections
+PATCH /reports/{id}/period still exists and still refuses a change that needs a recalculation (its message points
+to the review).  Error codes (X-Error-Code): period_exists, period_order_locked, previous_report_not_calculated,
+first_report_choice_required, confirmation_required, preview_stale, recalculation_incomplete.
+The engine gained three optional, keyword-only hooks (dry_run, previous_provider, entries_override) used only by
+the preview; every existing call is unchanged.

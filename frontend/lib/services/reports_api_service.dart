@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import '../models/date_correction.dart';
 import '../models/bonus_result.dart';
 import '../models/carry_forward.dart';
 import '../models/report_summary.dart';
@@ -40,6 +41,35 @@ class ReportsApiService {
       body: {'period_start': periodStart, 'period_end': periodEnd},
     );
     return ReportSummary.fromJson(json);
+  }
+
+  /// POST /api/v1/reports/{id}/period/preview — old vs new figures if the dates were changed. Writes nothing.
+  Future<CorrectionPreview> previewPeriod(String reportId,
+      {required String periodStart, required String periodEnd, String? firstReportMode}) async {
+    final json = await _client.post('/reports/$reportId/period/preview', body: {
+      'period_start': periodStart,
+      'period_end': periodEnd,
+      if (firstReportMode != null) 'first_report_mode': firstReportMode,
+    });
+    return CorrectionPreview.fromJson(json);
+  }
+
+  /// POST /api/v1/reports/{id}/period/apply — saves the dates and recalculates every affected week. When the
+  /// change affects other figures the admin must have reviewed it: [confirm] and the preview's [token].
+  Future<CorrectionResult> applyPeriod(String reportId,
+      {required String periodStart,
+      required String periodEnd,
+      required bool confirm,
+      String? token,
+      String? firstReportMode}) async {
+    final json = await _client.post('/reports/$reportId/period/apply', body: {
+      'period_start': periodStart,
+      'period_end': periodEnd,
+      'confirm': confirm,
+      if (token != null) 'preview_token': token,
+      if (firstReportMode != null) 'first_report_mode': firstReportMode,
+    });
+    return CorrectionResult.fromJson(json);
   }
 
   /// GET /api/v1/reports/{report_id}/user-table — the users of this one report, laid out as the RM REPORT table.

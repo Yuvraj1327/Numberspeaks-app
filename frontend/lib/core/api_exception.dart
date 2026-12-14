@@ -47,11 +47,15 @@ class ApiException implements Exception {
   /// kept for logs/debugging only — never shown to the user.
   final String? cause;
 
+  /// The backend's machine-readable reason (its X-Error-Code header), e.g. 'preview_stale'.
+  final String? errorCode;
+
   const ApiException({
     required this.kind,
     required this.message,
     this.statusCode,
     this.cause,
+    this.errorCode,
   });
 
   /// A short, non-technical message safe to show directly in the UI.

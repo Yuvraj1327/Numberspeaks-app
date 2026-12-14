@@ -323,7 +323,12 @@ class ApiClient {
         }
     }
 
-    return ApiException(kind: kind, message: detail, statusCode: statusCode);
+    return ApiException(
+      kind: kind,
+      message: detail,
+      statusCode: statusCode,
+      errorCode: e.response?.headers.value('x-error-code'),
+    );
   }
 
   /// The backend uses two different error-body shapes depending on where

@@ -67,8 +67,15 @@ def crossed_reports(reports: List[dict], report: dict, new_report: dict) -> List
     return crossed
 
 
-def check_period_change(db: Client, owner_id: str, report: dict, start: str, end: str) -> None:
-    """Raises a 4xx explaining why the change is not allowed; returns None when it is safe."""
+def check_period_change(
+    db: Client, owner_id: str, report: dict, start: str, end: str, allow_recalculation: bool = False
+) -> None:
+    """Raises a 4xx explaining why the change is not allowed; returns None when it is safe.
+
+    `allow_recalculation` is only passed by the Smart Date Correction workflow, which has already shown the
+    admin the old-vs-new figures and recalculates every affected week itself: the week-order and referral
+    refusals below are then replaced by that workflow, the duplicate-period refusal is not.
+    """
     if report.get("period_start") == start and report.get("period_end") == end:
         raise HTTPException(status_code=422, detail="These are already this report's dates; nothing to change.")
 
@@ -85,6 +92,9 @@ def check_period_change(db: Client, owner_id: str, report: dict, start: str, end
             "period_exists",
         )
 
+    if allow_recalculation:
+        return
+
     moved = {**report, "period_start": start, "period_end": end}
     crossed = crossed_reports(reports, report, moved)
     calculated = [r for r in crossed if r.get("status") == "completed"]
@@ -96,8 +106,8 @@ def check_period_change(db: Client, owner_id: str, report: dict, start: str, end
                 "the weeks. Carry-forward balances are worked out in week order and "
                 + ("that week has" if calculated else "this week has")
                 + " already been calculated, so its saved figures would no longer be correct. "
-                "Keep the new dates between the same neighbouring weeks, or delete the later calculated "
-                "weeks first."
+                "Use 'Review changes' in Edit week dates to see the old and new figures and recalculate the "
+                "affected weeks safely."
             ),
             "period_order_locked",
         )
@@ -110,15 +120,17 @@ def check_period_change(db: Client, owner_id: str, report: dict, start: str, end
                 (
                     f"Not changed: these dates cross the start or end of the referral {pair}, so the referral "
                     "would count (or stop counting) for this week and its bonus would change. "
-                    "Keep the dates on the same side of that referral's dates."
+                    "Use 'Review changes' in Edit week dates to see which bonuses change and recalculate safely."
                 ),
                 "period_referral_locked",
             )
 
 
-def change_period(db: Client, owner_id: str, report: dict, start: str, end: str) -> dict:
+def change_period(
+    db: Client, owner_id: str, report: dict, start: str, end: str, allow_recalculation: bool = False
+) -> dict:
     """Validates and applies the new dates, records the audit row, and returns the updated report."""
-    check_period_change(db, owner_id, report, start, end)
+    check_period_change(db, owner_id, report, start, end, allow_recalculation)
     old = {"period_start": report.get("period_start"), "period_end": report.get("period_end")}
     new = {"period_start": start, "period_end": end}
 

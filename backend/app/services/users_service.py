@@ -126,6 +126,8 @@ def previous_state_detail(
     owner_id: str,
     before_report: Optional[dict] = None,
     needed_user_ids: Optional[Set[str]] = None,
+    reports: Optional[List[dict]] = None,
+    rows_for=None,
 ) -> Tuple[Dict[str, Tuple[Decimal, Decimal]], Dict[str, str], List[dict]]:
     """
     Each user's (carried-forward balance, cumulative report total) from their
@@ -142,8 +144,13 @@ def previous_state_detail(
     last report they appeared in. Stops walking back as soon as every user
     in `needed_user_ids` is resolved. A user with no earlier report is simply
     absent from the result.
+
+    `reports` / `rows_for` exist only for the Smart Date Correction PREVIEW, which replays the calculation chain
+    in memory: `reports` replaces the stored list of reports (e.g. with one week's new dates) and
+    `rows_for(report)` supplies a report's rows (user_id, carry_forward_balance, profit_loss) instead of the
+    database. Both default to the stored data, so every other caller is unchanged.
     """
-    reports = [r for r in list_reports(db, owner_id) if r.get("status") == "completed"]
+    reports = [r for r in (reports if reports is not None else list_reports(db, owner_id)) if r.get("status") == "completed"]
     if before_report is not None:
         limit = report_sort_key(before_report)
         reports = [r for r in reports if r["id"] != before_report["id"] and report_sort_key(r) < limit]
@@ -154,15 +161,19 @@ def previous_state_detail(
     for report in reports:
         if needed_user_ids is not None and needed_user_ids.issubset(state):
             break
-        rows = fetch_all(
-            lambda a, b, rid=report["id"]: db.table("bonus_results")
-            .select("user_id, carry_forward_balance, profit_loss")
-            .eq("owner_id", owner_id)
-            .eq("report_id", rid)
-            .eq("calculation_status", "calculated")
-            .order("id")
-            .range(a, b)
-            .execute()
+        rows = (
+            rows_for(report)
+            if rows_for is not None
+            else fetch_all(
+                lambda a, b, rid=report["id"]: db.table("bonus_results")
+                .select("user_id, carry_forward_balance, profit_loss")
+                .eq("owner_id", owner_id)
+                .eq("report_id", rid)
+                .eq("calculation_status", "calculated")
+                .order("id")
+                .range(a, b)
+                .execute()
+            )
         )
         for row in rows:
             uid = row["user_id"]
@@ -184,7 +195,9 @@ def previous_state_detail(
 UNSETTLED_STATUSES = ("uploaded", "processing", "validated")
 
 
-def blocking_previous_report(db: Client, owner_id: str, report: dict) -> Optional[dict]:
+def blocking_previous_report(
+    db: Client, owner_id: str, report: dict, reports: Optional[List[dict]] = None
+) -> Optional[dict]:
     """
     The report dated IMMEDIATELY before `report` when it has not been calculated (still uploaded /
     processing / validated, e.g. reopened after a referral was added) — or None when the chain is clean.
@@ -195,7 +208,8 @@ def blocking_previous_report(db: Client, owner_id: str, report: dict) -> Optiona
     and tell the admin to calculate (or delete) that report first.
     """
     limit = report_sort_key(report)
-    earlier = [r for r in list_reports(db, owner_id) if r["id"] != report["id"] and report_sort_key(r) < limit]
+    everything = reports if reports is not None else list_reports(db, owner_id)
+    earlier = [r for r in everything if r["id"] != report["id"] and report_sort_key(r) < limit]
     completed = [r for r in earlier if r.get("status") == "completed"]
     floor = max((report_sort_key(r) for r in completed), default=None)
     pending = [

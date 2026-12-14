@@ -173,15 +173,11 @@ class _ReportsTabState extends State<ReportsTab> {
   }
 
   Future<void> _editDates(ReportSummary report) async {
-    final updated = await showEditWeekDatesDialog(context, report);
-    if (updated == null || !mounted) return;
-    setState(() => _reports = [
-          for (final r in _reports) r.reportId == updated.reportId ? updated : r
-        ]);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Week dates updated to ${updated.periodLabel}.')),
-    );
-    _load(silent: true); // week order / labels elsewhere come from the server
+    final outcome = await showEditWeekDatesDialog(context, report);
+    if (outcome == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(outcome.message)));
+    // Dates, week order and any recalculated figures all come from the server.
+    _load(silent: true);
   }
 
   Future<void> _openUpload() async {

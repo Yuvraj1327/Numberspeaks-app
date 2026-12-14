@@ -79,6 +79,21 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
     # Every change of a week's dates (append-only audit).
     # The ticked users of each week's User Table (a saved tick-mark only).
     "user_table_selections": ("id", "report_id", "user_id", "created_at"),
+    # Smart Date Correction: the log, the per-user before/after, and the transfer adjustments (history).
+    "report_date_corrections": (
+        "id", "report_id", "old_period_start", "old_period_end", "new_period_start", "new_period_end",
+        "order_changed", "referral_changes", "affected_reports", "first_report_mode", "status", "error",
+        "created_at", "created_timezone",
+    ),
+    "report_date_correction_lines": (
+        "id", "correction_id", "report_id", "user_id", "old_weekly_change", "new_weekly_change",
+        "old_previous_balance", "new_previous_balance", "old_referral_adjustment", "new_referral_adjustment",
+        "old_payable_bonus", "new_payable_bonus", "old_total_bonus", "new_total_bonus",
+    ),
+    "date_correction_adjustments": (
+        "id", "correction_id", "report_id", "user_id", "actual_transferred", "old_total_bonus", "new_total_bonus",
+        "adjustment_required", "created_at",
+    ),
     "report_period_edits": (
         "id", "report_id", "old_period_start", "old_period_end", "new_period_start", "new_period_end",
         "changed_at", "changed_timezone",

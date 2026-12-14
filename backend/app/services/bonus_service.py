@@ -169,6 +169,10 @@ def run_bonus_calculation(
     report: dict,
     rows: List[dict],
     first_report_mode: Optional[str] = None,
+    *,
+    dry_run: bool = False,
+    previous_provider=None,
+    entries_override: Optional[List[dict]] = None,
 ) -> Tuple[int, List[BonusResult], List[BonusCalculationError]]:
     """
     Validates, calculates and saves a bonus breakdown for each row of
@@ -176,6 +180,11 @@ def run_bonus_calculation(
 
     `first_report_mode` ('baseline' | 'calculate') is how users with no earlier report are treated;
     it is required whenever there are such users (FirstReportChoiceRequired otherwise).
+
+    The three keyword-only arguments exist for the Smart Date Correction PREVIEW and change nothing otherwise:
+    `dry_run` computes exactly the same figures but writes nothing (no row, entry, history or ledger save);
+    `previous_provider(needed_user_ids)` supplies the previous state (as previous_state_detail returns it) from
+    an in-memory replay of the chain; `entries_override` replaces this report's stored referral entries.
     """
     if first_report_mode is not None and first_report_mode not in FIRST_REPORT_MODES:
         raise ValueError(f"first_report_mode must be one of {FIRST_REPORT_MODES}")
@@ -213,6 +222,8 @@ def run_bonus_calculation(
     now_ts = datetime.now(timezone.utc).isoformat()
 
     def persist_pre_calc_statuses() -> None:
+        if dry_run:
+            return
         for bonus_result_id in invalid_ids:
             try:
                 update_calculation_status(db, owner_id, bonus_result_id, "invalid")
@@ -250,12 +261,15 @@ def run_bonus_calculation(
     current_total_by_user: Dict[str, Decimal] = {
         row["user_id"]: to_decimal(record.profit_loss) for row, record in valid
     }
-    previous, previous_sources, earlier_reports = previous_state_detail(
-        db,
-        owner_id,
-        before_report=report,
-        needed_user_ids=set(current_total_by_user),
-    )
+    if previous_provider is not None:
+        previous, previous_sources, earlier_reports = previous_provider(set(current_total_by_user))
+    else:
+        previous, previous_sources, earlier_reports = previous_state_detail(
+            db,
+            owner_id,
+            before_report=report,
+            needed_user_ids=set(current_total_by_user),
+        )
     previous_report = earlier_reports[0] if earlier_reports else None
 
     # Users with no earlier report: the admin must say how to treat them (never guessed).
@@ -284,7 +298,7 @@ def run_bonus_calculation(
     referral_by_referrer: Dict[str, Decimal] = {}
     exact_rb_by_referrer: Dict[str, Decimal] = {}
     entry_updates: List[Tuple[str, Decimal, Decimal, Decimal]] = []
-    for entry in fetch_entry_rows(db, owner_id, report_id):
+    for entry in entries_override if entries_override is not None else fetch_entry_rows(db, owner_id, report_id):
         referrer_id = entry["referrer_user_id"]
         referred_id = entry["referred_user_id"]
         manual = entry.get("manual_amount")
@@ -411,6 +425,13 @@ def run_bonus_calculation(
             "calculated_at": now,
         }
         planned.append((row, record, update, settlement, lr))
+
+    if dry_run:
+        # Same figures, nothing saved: the rows are only used to build the answer.
+        for row, _record, update, _settlement, _lr in planned:
+            row.update(update)
+            results.append(to_bonus_result(row))
+        return len(planned), results, errors
 
     def save_row(item: Tuple[dict, ExtractedRecord, dict, object, dict]) -> Optional[Exception]:
         row, _record, update, _settlement, _lr = item
