@@ -9,6 +9,9 @@ What a date change touches, and what it never touches
 * No calculated number is recomputed or edited. The week's dates are shown everywhere by reading the report,
   so Reports, Results and the weekly history pick the new dates up by themselves.
 
+Overlapping weeks ARE allowed here (the admin may set any dates). The only date this refuses outright is the
+exact same start AND end as another week, because the database allows one report per exact period.
+
 Why some changes are refused
 ----------------------------
 A date is not only a label. Two things in the app are derived from it, and changing either one after the
@@ -33,7 +36,6 @@ from supabase import Client
 from app.services import referral_service
 from app.services.carry_forward_service import TIMEZONE_NAME, ist_now
 from app.services.reports_service import (
-    find_overlapping_report,
     is_unique_violation,
     list_reports,
     report_sort_key,
@@ -70,20 +72,21 @@ def check_period_change(db: Client, owner_id: str, report: dict, start: str, end
     if report.get("period_start") == start and report.get("period_end") == end:
         raise HTTPException(status_code=422, detail="These are already this report's dates; nothing to change.")
 
-    other = find_overlapping_report(db, owner_id, start, end, report["id"])
-    if other is not None:
-        same = other.get("period_start") == start and other.get("period_end") == end
+    reports = list_reports(db, owner_id)
+    # Overlapping another week is fine; only the EXACT same start and end is taken (one report per exact period).
+    same = next(
+        (r for r in reports if r["id"] != report["id"] and r.get("period_start") == start and r.get("period_end") == end),
+        None,
+    )
+    if same is not None:
         raise _conflict(
-            (
-                f"A report for {_week(other)} already exists."
-                if same
-                else f"These dates overlap another report ({_week(other)}). Each week can only be imported once."
-            ),
-            "period_exists" if same else "period_overlap",
+            f"A report for {_week(same)} already exists with exactly these dates. "
+            "Change the start or the end by at least a day.",
+            "period_exists",
         )
 
     moved = {**report, "period_start": start, "period_end": end}
-    crossed = crossed_reports(list_reports(db, owner_id), report, moved)
+    crossed = crossed_reports(reports, report, moved)
     calculated = [r for r in crossed if r.get("status") == "completed"]
     if calculated or (crossed and report.get("status") == "completed"):
         who = calculated[0] if calculated else crossed[0]

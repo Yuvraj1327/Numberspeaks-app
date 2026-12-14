@@ -199,19 +199,6 @@ def find_period_conflicts(
     return same, overlap
 
 
-def find_overlapping_report(
-    db: Client, owner_id: str, period_start: str, period_end: str, exclude_report_id: str
-) -> Optional[dict]:
-    """Another report of this admin whose dates overlap (or equal) the given period."""
-    for r in list_reports(db, owner_id):
-        start, end = r.get("period_start"), r.get("period_end")
-        if r["id"] == exclude_report_id or not (start and end):
-            continue
-        if start <= period_end and end >= period_start:
-            return r
-    return None
-
-
 def update_report_file_path(db: Client, owner_id: str, report_id: str, file_path: str) -> None:
     db.table("reports").update({"file_path": file_path}).eq("owner_id", owner_id).eq("id", report_id).execute()
 

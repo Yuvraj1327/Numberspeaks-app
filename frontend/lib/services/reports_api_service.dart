@@ -32,7 +32,8 @@ class ReportsApiService {
   Future<void> deleteReport(String reportId) => _client.delete('/reports/$reportId');
 
   /// PATCH /api/v1/reports/{report_id}/period — changes the week's start / end dates only. The backend
-  /// refuses (409) a change that would overlap another week or make a saved calculation wrong.
+  /// refuses (409) a change that repeats another week's exact dates or would make a saved calculation wrong;
+  /// overlapping another week is allowed.
   Future<ReportSummary> updatePeriod(String reportId, {required String periodStart, required String periodEnd}) async {
     final json = await _client.patch(
       '/reports/$reportId/period',

@@ -1,7 +1,7 @@
 """
 PATCH /reports/{id}/period — Edit Week Dates.
 
-Covers validation, duplicate / overlapping periods, the audit row, the preserved upload time, the
+Covers validation, the exact-duplicate period (overlaps are allowed), the audit row, the preserved upload time, the
 Carry Forward PDF staying on the same week, and — above all — historical integrity: a change that would
 make a saved calculation wrong (week order, referral boundaries) is refused and writes nothing.
 """
@@ -114,16 +114,27 @@ def test_only_the_two_dates_are_accepted_no_owner_no_upload_time(a, b, fake_db):
 # --- duplicates and overlaps --------------------------------------------------------------------------
 
 
-def test_identical_and_overlapping_periods_are_refused(a, fake_db):
+def test_overlapping_dates_are_allowed_but_the_exact_same_period_is_not(a, fake_db):
     r1, _ = a.run_week(ROWS, "w1.pdf", period=wk(date(2026, 3, 2)))
     r2, _ = a.run_week(ROWS, "w2.pdf", period=wk(date(2026, 3, 16)))
     same = edit(a, r2, "2026-03-02")
     assert same.status_code == 409 and same.headers["x-error-code"] == "period_exists"
-    for start in ("2026-03-08", "2026-03-01"):      # touches / straddles the other week
-        over = edit(a, r2, start)
-        assert over.status_code == 409 and over.headers["x-error-code"] == "period_overlap", start
-    assert edit(a, r2, "2026-03-09").status_code == 200  # the first free day after it is fine
-    assert a.get(f"/reports/{r1}").json()["period_start"] == "2026-03-02"
+    assert a.get(f"/reports/{r2}").json()["period_start"] == "2026-03-16"  # nothing was written
+    for start in ("2026-03-08", "2026-03-04"):      # touches / sits inside the other week: now allowed
+        ok = edit(a, r2, start)
+        assert ok.status_code == 200, (start, ok.text)
+        assert ok.json()["period_start"] == start
+    assert a.get(f"/reports/{r1}").json()["period_start"] == "2026-03-02"  # the other week is untouched
+    assert edit(a, r2, "2026-03-02", "2026-03-09").status_code == 200  # same start, a different end: fine
+
+
+def test_an_overlap_changes_no_figure_and_is_audited(a, fake_db):
+    r1, _ = a.run_week(ROWS, "w1.pdf", period=wk(date(2026, 3, 2)))
+    r2, _ = a.run_week(ROWS, "w2.pdf", period=wk(date(2026, 3, 9)))
+    before = {rid: a.results(rid) for rid in (r1, r2)}
+    assert edit(a, r2, "2026-03-05", "2026-03-11").status_code == 200  # overlaps week 1, order unchanged
+    assert {rid: a.results(rid) for rid in (r1, r2)} == before
+    assert len(fake_db.tables["report_period_edits"]) == 1
 
 
 def test_a_week_does_not_overlap_itself(a):

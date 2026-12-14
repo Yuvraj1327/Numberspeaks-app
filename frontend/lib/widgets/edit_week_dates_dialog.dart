@@ -11,8 +11,8 @@ import '../repositories/report_repository.dart';
 /// Lets the admin correct the week start / end dates of a report.
 ///
 /// Only the two dates are sent. The upload time, the results and the Carry Forward PDF are untouched, and the
-/// backend refuses (with a reason shown here) any change that would overlap another week or make a saved
-/// calculation wrong — so a refusal leaves everything exactly as it was.
+/// backend refuses (with a reason shown here) only a change that repeats another week's exact dates or would
+/// make a saved calculation wrong (overlapping another week is allowed) — so a refusal leaves everything exactly as it was.
 ///
 /// Returns the updated [ReportSummary], or null when cancelled.
 Future<ReportSummary?> showEditWeekDatesDialog(
