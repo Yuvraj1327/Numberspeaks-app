@@ -7,9 +7,11 @@ All of it is separate from the bonus engine's figures: nothing here is part of F
 
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.carry_forward import CarryForwardRow
+
+MIN_REASON_LENGTH = 3  # a correction needs a real reason, not a blank or a single character
 
 # --- master SURPLUS --------------------------------------------------------------------------------------
 
@@ -93,7 +95,25 @@ class MasterEntryUpdate(BaseModel):
     model_config = {"extra": "forbid"}
 
     amount: float = Field(ge=0, le=100_000_000, description="The user's initial surplus (an explicit 0 is a decision).")
-    note: Optional[str] = Field(None, max_length=500)
+    reason: str = Field(
+        min_length=1, max_length=500,
+        description="WHY this value is set or corrected (required, kept in the audit log; at least 3 characters).",
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_is_real(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < MIN_REASON_LENGTH:
+            raise ValueError(f"A reason of at least {MIN_REASON_LENGTH} characters is required.")
+        return value
+
+
+class ResyncOut(BaseModel):
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    linked_master_entries: int = 0
 
 
 class MasterStartUpdate(BaseModel):
@@ -135,7 +155,9 @@ class LedgerRow(BaseModel):
 class DefaultBonusUpdate(BaseModel):
     model_config = {"extra": "forbid"}
 
-    default_bonus: float = Field(ge=0, le=10_000_000, description="This user's Default Bonus for this week.")
+    default_bonus: float = Field(
+        ge=100, le=10_000_000, description="This user's Default Bonus for this week (minimum Rs 100)."
+    )
     reason: Optional[str] = Field(None, max_length=500)
 
 

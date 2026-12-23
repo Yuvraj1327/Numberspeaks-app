@@ -155,8 +155,8 @@ class _EditDefaultDialogState extends State<_EditDefaultDialog> {
 
   void _save() {
     final parsed = double.tryParse(_value.text.trim().replaceAll(',', ''));
-    if (parsed == null || parsed < 0 || parsed > 10000000) {
-      setState(() => _error = 'Enter an amount of 0 or more.');
+    if (parsed == null || parsed < 100 || parsed > 10000000) {
+      setState(() => _error = 'The Default Bonus is at least ₹100.');
       return;
     }
     final rounded = (parsed * 100).roundToDouble() / 100;

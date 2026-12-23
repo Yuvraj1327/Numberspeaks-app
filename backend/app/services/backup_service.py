@@ -122,6 +122,7 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "generated_timezone",
     ),
 }
+APPEND_ONLY_TABLES = {"rm_audit_log"}
 SETTINGS_COLUMNS = ("personal_rate", "referral_rate", "whatsapp_template")
 MAX_RESTORE_ROWS = 200_000
 
@@ -181,15 +182,18 @@ def restore_backup(db: Client, owner_id: str, backup: dict) -> Dict[str, int]:
     restored: Dict[str, int] = {}
     for table, rows in prepared.items():
         count = 0
+        # An append-only table is only ever added to: a row that already exists is left exactly as it is
+        # (the database refuses to update it), so restoring a backup can never rewrite the audit trail.
+        keep_existing = table in APPEND_ONLY_TABLES
         for chunk in chunked(rows, 200):
             try:
-                db.table(table).upsert(chunk, on_conflict="id").execute()
+                db.table(table).upsert(chunk, on_conflict="id", ignore_duplicates=keep_existing).execute()
                 count += len(chunk)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Bulk restore of %s failed (%s); retrying row by row", table, safe_error(exc))
                 for row in chunk:
                     try:
-                        db.table(table).upsert(row, on_conflict="id").execute()
+                        db.table(table).upsert(row, on_conflict="id", ignore_duplicates=keep_existing).execute()
                         count += 1
                     except Exception as row_exc:  # noqa: BLE001
                         logger.warning("Skipped one %s row: %s", table, safe_error(row_exc))

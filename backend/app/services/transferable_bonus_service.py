@@ -31,6 +31,7 @@ from supabase import Client
 from app.schemas.rm_surplus import TransferableExportInfo, TransferableLine, TransferablePreview
 from app.services import rm_surplus_service, user_table_selection_service as selection
 from app.services.carry_forward_service import TIMEZONE_NAME, ist_now, to_ist_iso
+from app.services.pdf_fonts import get_fonts
 from app.services.reports_service import REPORTS_BUCKET, fetch_all, safe_error
 from app.services.rm_surplus_calculator import dec, money
 from app.services.users_service import week_label
@@ -210,14 +211,16 @@ def render_pdf(record: dict) -> bytes:
     from reportlab.lib.units import mm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+    fonts = get_fonts()
+    cur = fonts.currency  # "₹" (bundled font) - or the safe label "INR" if the font is unavailable
     lines = record.get("lines") or []
     generated = to_ist_iso(record.get("generated_at")) or ""
     stamp = generated[:19].replace("T", " ")
     navy, muted = colors.HexColor("#14213D"), colors.HexColor("#6B7280")
     base = getSampleStyleSheet()
-    title = ParagraphStyle("t", parent=base["Title"], fontName="Helvetica-Bold", fontSize=20, textColor=navy, alignment=0, spaceAfter=2)
-    sub = ParagraphStyle("s", parent=base["Normal"], fontName="Helvetica", fontSize=10, textColor=muted, leading=14)
-    strong = ParagraphStyle("b", parent=sub, textColor=navy, fontName="Helvetica-Bold", fontSize=11)
+    title = ParagraphStyle("t", parent=base["Title"], fontName=fonts.bold, fontSize=20, textColor=navy, alignment=0, spaceAfter=2)
+    sub = ParagraphStyle("s", parent=base["Normal"], fontName=fonts.regular, fontSize=10, textColor=muted, leading=14)
+    strong = ParagraphStyle("b", parent=sub, textColor=navy, fontName=fonts.bold, fontSize=11)
     note = ParagraphStyle("n", parent=sub, fontSize=8.5, leading=12)
 
     buf = io.BytesIO()
@@ -228,7 +231,7 @@ def render_pdf(record: dict) -> bytes:
 
     def footer(canvas, document):
         canvas.saveState()
-        canvas.setFont("Helvetica", 8)
+        canvas.setFont(fonts.regular, 8)
         canvas.setFillColor(muted)
         canvas.drawString(18 * mm, 10 * mm, f"Numberspeaks  |  Transferable Bonus  |  Export #{record['export_number']}")
         canvas.drawRightString(A4[0] - 18 * mm, 10 * mm, f"Page {document.page}")
@@ -245,8 +248,8 @@ def render_pdf(record: dict) -> bytes:
         [
             [Paragraph("Reporting period", sub), Paragraph(period, strong), Paragraph("Export number", sub), Paragraph(f"#{record['export_number']}", strong)],
             [Paragraph("Week", sub), Paragraph(record.get("week_label") or "-", strong), Paragraph("Generated (Asia/Kolkata)", sub), Paragraph(stamp or "-", strong)],
-            [Paragraph("Users selected", sub), Paragraph(str(len(lines)), strong), Paragraph("Total Default Bonus (INR)", sub),
-             Paragraph(_indian(float(record["total_amount"])), strong)],
+            [Paragraph("Users selected", sub), Paragraph(str(len(lines)), strong), Paragraph(f"Total Default Bonus ({cur})", sub),
+             Paragraph(f"{cur} {_indian(float(record['total_amount']))}", strong)],
         ],
         colWidths=[34 * mm, 54 * mm, 44 * mm, 42 * mm],
     )
@@ -257,19 +260,19 @@ def render_pdf(record: dict) -> bytes:
     ]))
     story += [meta, Spacer(1, 7 * mm)]
 
-    data = [["No.", "Username", "Default Bonus (INR)"]]
+    data = [["No.", "Username", f"Default Bonus ({cur})"]]
     for i, line in enumerate(lines, start=1):
-        data.append([str(i), line["username"], _indian(float(line["default_bonus"]))])
-    data.append(["", "GRAND TOTAL", _indian(float(record["total_amount"]))])
+        data.append([str(i), line["username"], f"{cur} {_indian(float(line['default_bonus']))}"])
+    data.append(["", "GRAND TOTAL", f"{cur} {_indian(float(record['total_amount']))}"])
     table = Table(data, colWidths=[16 * mm, 96 * mm, 62 * mm], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), navy), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, 0), 9),
-        ("FONTNAME", (0, 1), (-1, -2), "Helvetica"), ("FONTSIZE", (0, 1), (-1, -1), 9.5),
+        ("FONTNAME", (0, 0), (-1, 0), fonts.bold), ("FONTSIZE", (0, 0), (-1, 0), 9),
+        ("FONTNAME", (0, 1), (-1, -2), fonts.regular), ("FONTSIZE", (0, 1), (-1, -1), 9.5),
         ("ALIGN", (2, 0), (2, -1), "RIGHT"), ("ALIGN", (0, 0), (0, -1), "CENTER"),
         ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F7F8FB")]),
         ("LINEBELOW", (0, 1), (-1, -2), 0.25, colors.HexColor("#E3E6ED")),
-        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#E8ECF5")), ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#E8ECF5")), ("FONTNAME", (0, -1), (-1, -1), fonts.bold),
         ("LINEABOVE", (0, -1), (-1, -1), 1, navy), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     story += [

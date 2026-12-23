@@ -5,7 +5,9 @@
 -- Run in the Supabase SQL Editor AFTER smart_date_correction_schema.sql, and BEFORE
 -- deploying the matching backend.
 --
--- ADDITIVE ONLY and safe to re-run: nothing existing is altered, dropped or rewritten.
+-- ADDITIVE ONLY and safe to re-run: no existing (non-RM) table is altered, dropped or rewritten.
+-- Upgrading an install that already ran an EARLIER version of this file is also safe: see the
+-- "Upgrade steps" block below (Default Bonus minimum, audit-log protection).
 -- bonus_results, calculation_history, lr_bonus_ledger, carry_forward_* and
 -- user_table_selections are NOT touched: the RM surplus is a separate ledger that is
 -- never added to or deducted from Final Payable, Personal / Referral bonus or the
@@ -95,7 +97,7 @@ create table if not exists public.rm_weekly_surplus (
     opening_surplus     numeric,
     opening_source      text constraint rm_weekly_opening_source
                         check (opening_source is null or opening_source in ('master', 'previous_week')),
-    default_bonus       numeric not null default 100 constraint rm_weekly_default_nonneg check (default_bonus >= 0),
+    default_bonus       numeric not null default 100 constraint rm_weekly_default_min check (default_bonus >= 100),
     default_bonus_edited boolean not null default false,
     actual_bonus        numeric,                      -- the existing T.B, copied as-is (can be negative)
     surplus_addition    numeric,
@@ -114,10 +116,11 @@ create index if not exists idx_rm_weekly_owner_report on public.rm_weekly_surplu
 create index if not exists idx_rm_weekly_owner_user on public.rm_weekly_surplus(owner_id, user_id);
 
 -- 4. Append-only audit log ------------------------------------------------------------------
--- report_id / user_id are plain ids (no foreign key) so the log survives a deleted report or user.
+-- owner_id / report_id / user_id are plain ids (NO foreign keys): deleting or deactivating an account, a user or
+-- a report must never delete or rewrite its audit trail.
 create table if not exists public.rm_audit_log (
     id          uuid primary key default gen_random_uuid(),
-    owner_id    uuid not null references auth.users(id) on delete cascade,
+    owner_id    uuid not null,
     event       text not null,
     report_id   uuid,
     user_id     uuid,
@@ -154,6 +157,41 @@ create table if not exists public.rm_transferable_exports (
 
 create index if not exists idx_rm_exports_owner_report on public.rm_transferable_exports(owner_id, report_id);
 
+-- Upgrade steps for installs that already ran an earlier version of this file ------------------
+-- (all idempotent: on a fresh install they do nothing)
+
+-- (a) The audit log of an earlier version referenced auth.users with ON DELETE CASCADE, which would have
+--     deleted the audit trail together with an account. Drop that link; the owner id stays as a plain id.
+alter table public.rm_audit_log drop constraint if exists rm_audit_log_owner_id_fkey;
+
+-- (b) Default Bonus is never below Rs 100 per user per week. An earlier version allowed any amount >= 0.
+--     Any existing row below 100 is raised to 100 (the rule's minimum) and every such change is written to the
+--     audit log with the old value. The derived surplus figures of those weeks are stale until the ledger is
+--     re-derived: call POST /rm-surplus/resync for the affected admin(s) (see RM_STAGING_CHECKLIST.md).
+do $$
+declare raised integer;
+begin
+    alter table public.rm_weekly_surplus drop constraint if exists rm_weekly_default_nonneg;
+    if not exists (
+        select 1 from pg_constraint
+        where conname = 'rm_weekly_default_min' and conrelid = 'public.rm_weekly_surplus'::regclass
+    ) then
+        insert into public.rm_audit_log (owner_id, event, report_id, user_id, details)
+        select owner_id, 'default_bonus_raised_to_minimum', report_id, user_id,
+               jsonb_build_object('old', default_bonus, 'new', 100,
+                                  'reason', 'migration: the minimum Default Bonus is Rs 100')
+        from public.rm_weekly_surplus
+        where default_bonus < 100;
+        get diagnostics raised = row_count;
+        update public.rm_weekly_surplus set default_bonus = 100, updated_at = now() where default_bonus < 100;
+        alter table public.rm_weekly_surplus
+            add constraint rm_weekly_default_min check (default_bonus >= 100);
+        if raised > 0 then
+            raise notice 'rm_surplus_schema: % Default Bonus value(s) below 100 were raised to 100 (see rm_audit_log, event default_bonus_raised_to_minimum). Now call POST /rm-surplus/resync for each affected admin.', raised;
+        end if;
+    end if;
+end $$;
+
 -- Immutability -------------------------------------------------------------------------------
 -- The master import and the audit log are evidence: they are never edited after the fact.
 create or replace function public.rm_master_imports_guard() returns trigger
@@ -181,13 +219,19 @@ create trigger rm_master_imports_guard_trg
 create or replace function public.rm_audit_guard() returns trigger
 language plpgsql as $$
 begin
-    raise exception 'rm_audit_log is append-only';
+    raise exception 'rm_audit_log is append-only: % is not allowed', tg_op;
 end $$;
 
+-- No edit, no delete and no truncate - for every role, including the service role the backend uses.
 drop trigger if exists rm_audit_guard_trg on public.rm_audit_log;
 create trigger rm_audit_guard_trg
-    before update on public.rm_audit_log
+    before update or delete on public.rm_audit_log
     for each row execute function public.rm_audit_guard();
+
+drop trigger if exists rm_audit_guard_truncate_trg on public.rm_audit_log;
+create trigger rm_audit_guard_truncate_trg
+    before truncate on public.rm_audit_log
+    for each statement execute function public.rm_audit_guard();
 
 -- A generated export's content and timestamps never change (only regenerated_count / file_path).
 create or replace function public.rm_exports_guard() returns trigger

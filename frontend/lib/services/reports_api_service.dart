@@ -126,9 +126,10 @@ class ReportsApiService {
     return MasterImportInfo.fromJson(json['imported'] as Map<String, dynamic>);
   }
 
-  /// PUT /rm-surplus/master/users/{id} — the admin's explicit initial surplus for one user.
-  Future<void> setMasterEntry(String userId, double amount, {String? note}) =>
-      _client.put('/rm-surplus/master/users/$userId', body: {'amount': amount, if (note != null) 'note': note});
+  /// PUT /rm-surplus/master/users/{id} — the admin's explicit initial surplus (or correction) for one user.
+  /// The reason is mandatory: the server refuses a value without one and keeps it in the audit log.
+  Future<void> setMasterEntry(String userId, double amount, {required String reason}) =>
+      _client.put('/rm-surplus/master/users/$userId', body: {'amount': amount, 'reason': reason});
 
   /// PUT /reports/{id}/rm-surplus/{user}/default-bonus — edits ONE user's Default Bonus for ONE week.
   Future<LedgerRow> setDefaultBonus(String reportId, String userId, double value, {String? reason}) async =>

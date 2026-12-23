@@ -145,3 +145,17 @@ pip install -r requirements.txt again: reportlab is now needed at runtime (it re
     GET /reports/{id}/transferable-bonus/exports. Uses the existing saved checkboxes; never marks anything as transferred.
   * GET /reports/{id}/user-table now fills Surplus (= Closing Surplus), Actual Bonus and Default Bonus; its CSV keeps the eight
     RM REPORT columns first and appends the surplus breakdown. GET /export/rm-master-surplus.csv is new; the backup has the new tables.
+
+  PRODUCTION-READINESS ADDITIONS (RM surplus)
+  * Master surplus values now REQUIRE a reason: PUT /rm-surplus/master/users/{id} body is {"amount", "reason"} (>= 3 chars;
+    "note" was renamed). The reason and the before/after closing surplus of every re-derived week go to rm_audit_log.
+  * Default Bonus minimum is 100 (API 422 below it, and a database CHECK rm_weekly_default_min).
+  * rm_audit_log can no longer be edited, deleted or truncated by anyone (incl. the service role) and has no foreign keys,
+    so it survives deleting an account, user or report. Backup restore is insert-only for that table.
+  * rm_surplus_schema.sql also UPGRADES an install that ran the earlier version (drops the cascading audit FK, raises any
+    Default Bonus below 100 to 100 with an audit row each). If its NOTICE reports raised values, call POST /rm-surplus/resync
+    for each affected admin afterwards.
+  * The Transferable Bonus PDF shows the rupee sign using the bundled Roboto font (app/assets/fonts, Apache 2.0). The files
+    must ship with the backend; if they are missing the PDF prints "INR" instead.
+  * Deployment documents: supabase/RM_STAGING_CHECKLIST.md, supabase/rm_surplus_staging_verify.sql (post-migration checks,
+    rolls back), supabase/RM_BUSINESS_RULE_ASSUMPTIONS.md (items for client approval).

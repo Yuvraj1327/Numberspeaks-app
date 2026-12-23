@@ -122,8 +122,8 @@ class ReportRepository extends ChangeNotifier {
     return info;
   }
 
-  Future<void> setMasterEntry(String userId, double amount, {String? note}) async {
-    await _reportsApi.setMasterEntry(userId, amount, note: note);
+  Future<void> setMasterEntry(String userId, double amount, {required String reason}) async {
+    await _reportsApi.setMasterEntry(userId, amount, reason: reason);
     _changed(structural: false);
   }
 

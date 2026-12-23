@@ -20,6 +20,9 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 
+APPEND_ONLY_TABLES = {"rm_audit_log"}
+
+
 class FakeAPIError(Exception):
     def __init__(self, message: str, code: str):
         super().__init__(message)
@@ -126,10 +129,11 @@ class FakeQuery:
         self.payload = values
         return self
 
-    def upsert(self, payload, on_conflict: Optional[str] = None):
+    def upsert(self, payload, on_conflict: Optional[str] = None, ignore_duplicates: bool = False):
         self.mode = "upsert"
         self.payload = payload
         self.on_conflict = on_conflict
+        self.ignore_duplicates = ignore_duplicates
         return self
 
     def delete(self):
@@ -175,6 +179,12 @@ class FakeQuery:
         return self
 
     # --- execution ---------------------------------------------------------
+    def _guard_append_only(self, op: str) -> None:
+        """Mirrors the database trigger rm_audit_guard: the audit log is never edited or deleted - not even by the
+        service role the backend uses."""
+        if self.table_name in APPEND_ONLY_TABLES:
+            raise FakeAPIError(f"{self.table_name} is append-only: {op.upper()} is not allowed", "P0001")
+
     def _rows(self) -> List[dict]:
         return self.db.tables.setdefault(self.table_name, [])
 
@@ -252,6 +262,7 @@ class FakeQuery:
             return FakeResponse(data=[copy.deepcopy(r) for r in staged], count=None)
 
         if self.mode == "update":
+            self._guard_append_only("update")
             updated = []
             for row in self._matching():
                 candidate = {**row, **copy.deepcopy(self.payload)}
@@ -268,7 +279,10 @@ class FakeQuery:
                 match = next(
                     (r for r in self._rows() if all(r.get(c) == item.get(c) for c in conflict_cols)), None
                 )
+                if match and getattr(self, "ignore_duplicates", False):
+                    continue  # ON CONFLICT DO NOTHING
                 if match:
+                    self._guard_append_only("update")
                     match.update(copy.deepcopy(item))
                     out.append(copy.deepcopy(match))
                 else:
@@ -279,6 +293,7 @@ class FakeQuery:
             return FakeResponse(data=out, count=None)
 
         if self.mode == "delete":
+            self._guard_append_only("delete")
             doomed = self._matching()
             self.db.tables[self.table_name] = [r for r in self._rows() if r not in doomed]
             return FakeResponse(data=[copy.deepcopy(r) for r in doomed], count=None)

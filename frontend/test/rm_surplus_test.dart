@@ -436,14 +436,14 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const Key('default-b'))).data, '₹100.00');
     });
 
-    testWidgets('a bad Default Bonus is refused before anything is sent', (tester) async {
+    testWidgets('a Default Bonus below ₹100 is refused before anything is sent', (tester) async {
       await _pump(tester, repo, const UserTableScreen(reportId: 'r1'));
       await tester.tap(find.byKey(const Key('edit-default-a')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('default-bonus-field')), '-5');
+      await tester.enterText(find.byKey(const Key('default-bonus-field')), '99');
       await tester.tap(find.byKey(const Key('default-bonus-save')));
       await tester.pumpAndSettle();
-      expect(find.text('Enter an amount of 0 or more.'), findsOneWidget);
+      expect(find.text('The Default Bonus is at least ₹100.'), findsOneWidget);
       expect(backend.calls.where((c) => c.contains('default-bonus')), isEmpty);
     });
 
@@ -578,10 +578,22 @@ void main() {
       await tester.tap(find.byKey(const Key('resolve-u9')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('resolve-amount')), '0');
+      // no reason yet: refused in the dialog, nothing is sent
+      await tester.tap(find.byKey(const Key('resolve-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('A reason is required (at least 3 characters).'), findsOneWidget);
+      expect(backend.calls.where((c) => c.contains('/master/users/')), isEmpty);
+      await tester.enterText(find.byKey(const Key('resolve-reason')), 'ab'); // too short
+      await tester.tap(find.byKey(const Key('resolve-save')));
+      await tester.pumpAndSettle();
+      expect(backend.calls.where((c) => c.contains('/master/users/')), isEmpty);
+      await tester.enterText(find.byKey(const Key('resolve-reason')), 'new client starts at zero');
       await tester.tap(find.byKey(const Key('resolve-save')));
       await tester.pumpAndSettle();
       expect(backend.calls, contains('PUT /rm-surplus/master/users/u9'));
-      expect((backend.bodies['PUT /rm-surplus/master/users/u9'] as Map)['amount'], 0);
+      final body = backend.bodies['PUT /rm-surplus/master/users/u9'] as Map;
+      expect(body['amount'], 0);
+      expect(body['reason'], 'new client starts at zero');
       expect(find.byKey(const Key('master-unresolved')), findsNothing);
     });
 

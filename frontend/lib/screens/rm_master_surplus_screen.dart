@@ -141,13 +141,13 @@ class _RmMasterSurplusScreenState extends State<RmMasterSurplusScreen> {
   }
 
   Future<void> _resolve(UnresolvedUser u) async {
-    final result = await showDialog<({double amount, String? note})>(
+    final result = await showDialog<({double amount, String reason})>(
       context: context,
       builder: (_) => _ResolveDialog(username: u.username),
     );
     if (result == null || !mounted) return;
     try {
-      await context.read<ReportRepository>().setMasterEntry(u.userId, result.amount, note: result.note);
+      await context.read<ReportRepository>().setMasterEntry(u.userId, result.amount, reason: result.reason);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Initial surplus of ${u.username} saved.')));
       _load();
@@ -367,23 +367,30 @@ class _ResolveDialog extends StatefulWidget {
 
 class _ResolveDialogState extends State<_ResolveDialog> {
   final TextEditingController _amount = TextEditingController();
-  final TextEditingController _note = TextEditingController();
+  final TextEditingController _reason = TextEditingController();
   String? _error;
+  String? _reasonError;
 
   @override
   void dispose() {
     _amount.dispose();
-    _note.dispose();
+    _reason.dispose();
     super.dispose();
   }
 
   void _save() {
     final v = double.tryParse(_amount.text.trim().replaceAll(',', ''));
-    if (v == null || v < 0) {
-      setState(() => _error = 'Enter an amount of 0 or more.');
+    final reason = _reason.text.trim();
+    final amountBad = v == null || v < 0;
+    final reasonBad = reason.length < 3;
+    if (amountBad || reasonBad) {
+      setState(() {
+        _error = amountBad ? 'Enter an amount of 0 or more.' : null;
+        _reasonError = reasonBad ? 'A reason is required (at least 3 characters).' : null;
+      });
       return;
     }
-    Navigator.of(context).pop((amount: v, note: _note.text.trim().isEmpty ? null : _note.text.trim()));
+    Navigator.of(context).pop((amount: v, reason: reason));
   }
 
   @override
@@ -407,7 +414,12 @@ class _ResolveDialogState extends State<_ResolveDialog> {
           decoration: InputDecoration(labelText: 'Initial surplus (₹)', errorText: _error),
         ),
         const SizedBox(height: AppSpacing.sm),
-        TextField(key: const Key('resolve-note'), controller: _note, decoration: const InputDecoration(labelText: 'Note (optional)')),
+        TextField(
+          key: const Key('resolve-reason'),
+          controller: _reason,
+          decoration: InputDecoration(labelText: 'Reason (required)', helperText: 'Kept in the audit log.', errorText: _reasonError),
+          onSubmitted: (_) => _save(),
+        ),
       ]),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),

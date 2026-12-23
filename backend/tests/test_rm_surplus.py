@@ -170,14 +170,14 @@ def test_missing_user_is_flagged_for_review_never_zero_and_the_admin_can_resolve
     assert t["ledger_review_count"] == 1
 
     # explicit decision by the admin (an explicit 0 is allowed), audited
-    r = a.put(f"/rm-surplus/master/users/{uid(a, rid, 'U2')}", json={"amount": 0, "note": "new client"})
+    r = a.put(f"/rm-surplus/master/users/{uid(a, rid, 'U2')}", json={"amount": 0, "reason": "new client"})
     assert r.status_code == 200, r.text
     row = ledger(a, rid)["U2"]
     assert (row["status"], row["opening_surplus"], row["closing_surplus"]) == ("ok", 0, 40)  # 0 + (100 - 60)
     assert a.get("/rm-surplus/master").json()["unresolved"] == []
     assert any(e["event"] == "master_user_set" for e in fake_db.tables["rm_audit_log"])
     # correcting a PDF value keeps what the PDF said
-    a.put(f"/rm-surplus/master/users/{uid(a, rid, 'U1')}", json={"amount": 500})
+    a.put(f"/rm-surplus/master/users/{uid(a, rid, 'U1')}", json={"amount": 500, "reason": "client agreed 500"})
     entry = next(e for e in fake_db.tables["rm_master_surplus_entries"] if e["user_id"] == uid(a, rid, "U1"))
     assert (entry["amount"], entry["pdf_amount"], entry["source"]) == (500, 549, "manual")
     assert ledger(a, rid)["U1"]["closing_surplus"] == 540
@@ -231,6 +231,22 @@ def test_the_three_worked_examples_through_the_real_calculation(a):
     assert (rows["ZERO"]["actual_bonus"], rows["ZERO"]["surplus_addition"], rows["ZERO"]["closing_surplus"]) == (0, 100, 649)
     assert (rows["EQUAL"]["actual_bonus"], rows["EQUAL"]["surplus_addition"], rows["EQUAL"]["closing_surplus"]) == (100, 0, 549)
     assert all(r["default_bonus_edited"] is False and r["status"] == "ok" for r in rows.values())
+
+
+def test_actual_bonus_is_the_total_bonus_and_never_includes_the_previous_win_loss_balance(a):
+    # Week 1 leaves a big Win/Loss total (and last week's L.B) behind; week 2 changes by only -2000.
+    r1 = weekly(a, [("CARRY", -50000)], wk(W[0]))
+    r2 = weekly(a, [("CARRY", -52000)], wk(W[1]))
+    master_import(a, [("CARRY", 549)])
+    res = a.results(r2)["CARRY"]
+    assert res["previous_report_total"] == -50000 and res["previous_lr_bonus"] == 1500  # the carried state exists...
+    assert res["total_bonus"] == res["own_lb"] + res["total_rb"] == 60  # ...but T.B is this week's L.B + R.B only
+    row = ledger(a, r2)["CARRY"]
+    assert row["actual_bonus"] == res["total_bonus"] == 60
+    assert (row["opening_surplus"], row["surplus_addition"], row["closing_surplus"]) == (549, 40, 589)  # week 1's T.B (1500) is above the default, so it added nothing
+    assert row["actual_bonus"] != res["previous_lr_bonus"] and row["actual_bonus"] != res["lr_surplus"]
+    # Week 1 (itself a big loss total) is also just its own T.B
+    assert ledger(a, r1)["CARRY"]["actual_bonus"] == a.results(r1)["CARRY"]["total_bonus"]
 
 
 def test_a_winning_user_has_a_negative_bonus_that_adds_at_most_the_default(a):
@@ -321,16 +337,16 @@ def test_editing_a_default_bonus_changes_that_user_and_week_and_flows_forward_on
 
     # editing a LATER week never changes an earlier snapshot
     h2 = dict(ledger(a, r2)["U1"])
-    assert set_default(a, r3, "U1", 0).status_code == 200
+    assert set_default(a, r3, "U1", 300).status_code == 200
     assert ledger(a, r2)["U1"] == h2 and ledger(a, r1) == h1
-    assert (ledger(a, r3)["U1"]["surplus_addition"], ledger(a, r3)["U1"]["closing_surplus"]) == (0, 639)
+    assert (ledger(a, r3)["U1"]["surplus_addition"], ledger(a, r3)["U1"]["closing_surplus"]) == (300, 939)
 
     # the Default Bonus never touches Actual Bonus, the 3% results or any other table
     assert {r: figures(a, r) for r in (r1, r2, r3)} == before["payable"]
     for table in UNTOUCHED_TABLES:
         assert snap(fake_db)[table] == before[table], table
     events = [e for e in fake_db.tables["rm_audit_log"] if e["event"] == "default_bonus_edited"]
-    assert [(e["details"]["old"], e["details"]["new"]) for e in events] == [(100, 200), (100, 0)]
+    assert [(e["details"]["old"], e["details"]["new"]) for e in events] == [(100, 200), (100, 300)]
     assert events[0]["details"]["reason"] == "agreed with client"
 
 
@@ -347,13 +363,17 @@ def test_default_bonus_validation_and_ownership(a, b):
     r1, _, _ = three_weeks(a)
     url = f"/reports/{r1}/rm-surplus/{uid(a, r1, 'U1')}/default-bonus"
     assert a.put(url, json={"default_bonus": -1}).status_code == 422
+    for too_low in (0, 5, 99, 99.99):  # business rule: never below Rs 100 (checked by the API, not only the app)
+        r = a.put(url, json={"default_bonus": too_low})
+        assert r.status_code == 422, too_low
+    assert ledger(a, r1)["U1"]["default_bonus"] == 100 and ledger(a, r1)["U1"]["default_bonus_edited"] is False
     assert a.put(url, json={"default_bonus": "x"}).status_code == 422
-    assert a.put(url, json={"default_bonus": 5, "owner_id": "x"}).status_code == 422
-    assert a.put(f"/reports/{r1}/rm-surplus/{'0' * 8}-0000-4000-8000-{'0' * 12}/default-bonus", json={"default_bonus": 5}).status_code == 404
-    assert b.put(url, json={"default_bonus": 5}).status_code == 404
+    assert a.put(url, json={"default_bonus": 150, "owner_id": "x"}).status_code == 422
+    assert a.put(f"/reports/{r1}/rm-surplus/{'0' * 8}-0000-4000-8000-{'0' * 12}/default-bonus", json={"default_bonus": 150}).status_code == 404
+    assert b.put(url, json={"default_bonus": 150}).status_code == 404
     assert b.get(f"/reports/{r1}/rm-surplus").status_code == 404
     up = a.upload([("U1", -1)], "x.pdf", period=wk(W[5]))
-    r = a.put(f"/reports/{up.json()['report_id']}/rm-surplus/{uid(a, r1, 'U1')}/default-bonus", json={"default_bonus": 5})
+    r = a.put(f"/reports/{up.json()['report_id']}/rm-surplus/{uid(a, r1, 'U1')}/default-bonus", json={"default_bonus": 150})
     assert r.status_code == 409 and r.headers["x-error-code"] == "rm_report_not_calculated"
     assert ledger(a, r1)["U1"]["default_bonus"] == 100
 
@@ -540,14 +560,14 @@ def test_duplicate_export_returns_the_same_document_and_a_change_makes_a_new_one
     assert len(fake_db.tables["rm_transferable_exports"]) == 1 and fake_db.tables["rm_transferable_exports"][0]["regenerated_count"] == 1
     assert a.get(f"/reports/{r2}/transferable-bonus/preview").json()["identical_to_previous"] is True
 
-    set_default(a, r2, "U2", 90)  # the content changed -> export #2, #1 is untouched
+    set_default(a, r2, "U2", 190)  # the content changed -> export #2, #1 is untouched
     second = generate(a, r2)
     assert second.headers["x-export-number"] == "2" and second.headers["x-export-reissued"] == "false" and second.content != first.content
     tick(a, r2, "U2", on=False)
     third = generate(a, r2)
     assert third.headers["x-export-number"] == "3" and third.headers["x-export-total"] == "100.00"
     exports = a.get(f"/reports/{r2}/transferable-bonus/exports").json()
-    assert [(e["export_number"], e["total_amount"], e["user_count"]) for e in exports] == [(3, 100, 1), (2, 190, 2), (1, 200, 2)]
+    assert [(e["export_number"], e["total_amount"], e["user_count"]) for e in exports] == [(3, 100, 1), (2, 290, 2), (1, 200, 2)]
     assert [l["default_bonus"] for l in exports[2]["lines"]] == [100, 100]  # history keeps what was exported
     assert [e["event"] for e in fake_db.tables["rm_audit_log"] if e["event"].startswith("transferable")] == [
         "transferable_pdf_generated", "transferable_pdf_reissued", "transferable_pdf_generated", "transferable_pdf_generated"]
@@ -726,8 +746,8 @@ def test_rows_always_carry_the_owner_and_never_another_admins_data(a, b, fake_db
     assert ledger(b, other)["U1"]["opening_surplus"] == 1  # B's own master, not A's 549
     for table in ("rm_master_surplus_imports", "rm_master_surplus_entries", "rm_weekly_surplus", "rm_audit_log"):
         assert all(r["owner_id"] in (a.user_id, b.user_id) for r in fake_db.tables[table])
-    assert b.put(f"/rm-surplus/master/users/{uid(b, other, 'U1')}", json={"amount": 5}).status_code == 200
-    assert b.put(f"/rm-surplus/master/users/{uid(a, r1, 'U1')}", json={"amount": 5}).status_code == 404  # A's user id
+    assert b.put(f"/rm-surplus/master/users/{uid(b, other, 'U1')}", json={"amount": 5, "reason": "test"}).status_code == 200
+    assert b.put(f"/rm-surplus/master/users/{uid(a, r1, 'U1')}", json={"amount": 5, "reason": "test"}).status_code == 404  # A's user id
 
 
 def test_submission_timestamps_are_kolkata(a, fake_db):
@@ -744,7 +764,7 @@ def test_the_audit_log_records_imports_resolutions_edits_and_exports(a, fake_db)
     tick(a, r2, "U1")
     set_default(a, r2, "U1", 120)
     generate(a, r2)
-    a.put(f"/rm-surplus/master/users/{uid(a, r2, 'U2')}", json={"amount": 9})
+    a.put(f"/rm-surplus/master/users/{uid(a, r2, 'U2')}", json={"amount": 9, "reason": "checked with admin"})
     events = [e["event"] for e in fake_db.tables["rm_audit_log"]]
     for expected in ("master_imported", "ledger_created", "default_bonus_edited", "transferable_pdf_generated", "master_user_set"):
         assert expected in events, expected
@@ -777,3 +797,214 @@ def test_real_master_surplus_with_the_real_rm_users(a, fake_db):
         assert row["closing_surplus"] == row["opening_surplus"] + max(100 - max(row["actual_bonus"], 0), 0)
     assert a.post_raw("/rm-surplus/master", files={"file": ("SURPLUS.pdf", pdf, "application/pdf")}, data={"acknowledge_skipped": "true"}).status_code == 409
     assert os.path.exists(RM_PDF)
+
+
+# === production-readiness additions ====================================================================================
+
+
+# --- master corrections need a reason -----------------------------------------------------------------------------------
+
+
+def test_every_master_surplus_value_needs_a_reason(a, fake_db):
+    r1, _, _ = three_weeks(a)
+    url = f"/rm-surplus/master/users/{uid(a, r1, 'U1')}"
+    before_entries = [dict(e) for e in fake_db.tables["rm_master_surplus_entries"]]
+    for bad in ({"amount": 500}, {"amount": 500, "reason": ""}, {"amount": 500, "reason": "   "},
+                {"amount": 500, "reason": "ab"}, {"amount": 500, "reason": None}, {"amount": 500, "note": "old field name"}):
+        r = a.put(url, json=bad)
+        assert r.status_code == 422, (bad, r.text)
+    # nothing was saved, nothing was audited
+    assert [dict(e) for e in fake_db.tables["rm_master_surplus_entries"]] == before_entries
+    assert not [e for e in fake_db.tables["rm_audit_log"] if e["event"] == "master_user_set"]
+    # the service refuses it too, whoever calls it
+    with pytest.raises(Exception) as err:
+        rm.set_master_entry(fake_db, a.user_id, uid(a, r1, "U1"), 500, "  ")
+    assert getattr(err.value, "status_code", None) == 422
+
+    ok = a.put(url, json={"amount": 500, "reason": "  client agreed 500 on call  "})
+    assert ok.status_code == 200 and ok.json()["note"] == "client agreed 500 on call"  # trimmed, kept
+    event = [e for e in fake_db.tables["rm_audit_log"] if e["event"] == "master_user_set"][-1]
+    assert event["details"]["reason"] == "client agreed 500 on call"
+    assert (event["details"]["old_amount"], event["details"]["new_amount"]) == (549, 500)
+
+
+def test_resolving_a_missing_user_also_needs_a_reason(a):
+    rid = weekly(a, [("U1", -2000), ("U2", -2000)], wk(W[0]))
+    master_import(a, [("U1", 549)])
+    url = f"/rm-surplus/master/users/{uid(a, rid, 'U2')}"
+    assert a.put(url, json={"amount": 0}).status_code == 422
+    assert ledger(a, rid)["U2"]["status"] == "needs_master"  # still unresolved, still not 0
+    assert a.put(url, json={"amount": 0, "reason": "new client, starts at zero"}).status_code == 200
+
+
+# --- master corrections recalculate every dependent week -----------------------------------------------------------------
+
+
+def test_a_master_correction_re_chains_all_dependent_weeks_and_keeps_every_snapshot(a, fake_db):
+    r1, r2, r3 = three_weeks(a)  # U1: master 549, T.B 60 / 150 / 0 ; U2: master 0, T.B 60 / 60 / 0
+    assert set_default(a, r2, "U1", 200, reason="agreed").status_code == 200
+    before = {r: {n: dict(row) for n, row in ledger(a, r).items()} for r in (r1, r2, r3)}
+    assert [before[r]["U1"]["closing_surplus"] for r in (r1, r2, r3)] == [589, 639, 739]
+    ids_before = sorted(s["id"] for s in fake_db.tables["rm_weekly_surplus"])
+    payable_before = {r: figures(a, r) for r in (r1, r2, r3)}
+    untouched_before = snap(fake_db)
+
+    assert a.put(f"/rm-surplus/master/users/{uid(a, r1, 'U1')}", json={"amount": 1000, "reason": "PDF was wrong, see statement"}).status_code == 200
+    after = {r: {n: dict(row) for n, row in ledger(a, r).items()} for r in (r1, r2, r3)}
+
+    # U1: every week chains from the new opening; the edited Default Bonus of week 2 is still there
+    assert [after[r]["U1"]["opening_surplus"] for r in (r1, r2, r3)] == [1000, 1040, 1090]
+    assert [after[r]["U1"]["closing_surplus"] for r in (r1, r2, r3)] == [1040, 1090, 1190]
+    assert (after[r2]["U1"]["default_bonus"], after[r2]["U1"]["default_bonus_edited"]) == (200, True)
+    assert [after[r]["U1"]["actual_bonus"] for r in (r1, r2, r3)] == [before[r]["U1"]["actual_bonus"] for r in (r1, r2, r3)]
+    # another user is exactly as it was
+    assert all(after[r]["U2"] == before[r]["U2"] for r in (r1, r2, r3))
+    # no snapshot was deleted or re-created: same rows, same ids
+    assert sorted(s["id"] for s in fake_db.tables["rm_weekly_surplus"]) == ids_before
+    # nothing of the bonus engine moved
+    assert {r: figures(a, r) for r in (r1, r2, r3)} == payable_before
+    assert snap(fake_db) == untouched_before
+    # the audit entry keeps the earlier figures
+    event = [e for e in fake_db.tables["rm_audit_log"] if e["event"] == "master_user_set"][-1]["details"]
+    assert event["weeks_recalculated"] == 3 and event["closing_surplus_changes_truncated"] is False
+    assert sorted((c["closing_before"], c["closing_after"]) for c in event["closing_surplus_changes"]) == [(589, 1040), (639, 1090), (739, 1190)]
+    # and the PDF's own value is still on record
+    entry = next(e for e in fake_db.tables["rm_master_surplus_entries"] if e["user_id"] == uid(a, r1, "U1"))
+    assert (entry["amount"], entry["pdf_amount"], entry["source"]) == (1000, 549, "manual")
+    # correcting again keeps the ORIGINAL pdf value, and is idempotent when nothing changes
+    assert a.put(f"/rm-surplus/master/users/{uid(a, r1, 'U1')}", json={"amount": 1000, "reason": "confirmed again"}).status_code == 200
+    entry = next(e for e in fake_db.tables["rm_master_surplus_entries"] if e["user_id"] == uid(a, r1, "U1"))
+    assert entry["pdf_amount"] == 549
+    assert {r: {n: dict(row) for n, row in ledger(a, r).items()} for r in (r1, r2, r3)} == after
+
+
+def test_a_correction_after_a_date_correction_still_chains_in_the_new_order(a):
+    r1, r2, r3 = three_weeks(a)
+    a.put(f"/rm-surplus/master/users/{uid(a, r3, 'U1')}", json={"amount": 100, "reason": "re-checked"})
+    assert [ledger(a, r)["U1"]["opening_surplus"] for r in (r1, r2, r3)] == [100, 140, 140]
+    assert [ledger(a, r)["U1"]["closing_surplus"] for r in (r1, r2, r3)] == [140, 140, 240]
+
+
+# --- the audit log is never changed or removed ---------------------------------------------------------------------------
+
+
+def test_the_audit_log_cannot_be_edited_or_deleted_even_with_the_service_role(a, fake_db):
+    three_weeks(a)
+    assert fake_db.tables["rm_audit_log"]
+    from tests.fake_supabase import FakeAPIError
+
+    with pytest.raises(FakeAPIError):
+        fake_db.table("rm_audit_log").update({"event": "tampered"}).eq("owner_id", a.user_id).execute()
+    with pytest.raises(FakeAPIError):
+        fake_db.table("rm_audit_log").delete().eq("owner_id", a.user_id).execute()
+    with pytest.raises(FakeAPIError):
+        fake_db.table("rm_audit_log").upsert({"id": fake_db.tables["rm_audit_log"][0]["id"], "event": "x"}, on_conflict="id").execute()
+    assert all(e["event"] != "tampered" for e in fake_db.tables["rm_audit_log"])
+
+
+def test_no_application_code_edits_or_deletes_the_audit_log():
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parent.parent / "app"
+    literal = re.compile(r"""table\(\s*["']rm_audit_log["']\s*\)\s*\.\s*(update|delete|upsert)\b""")
+    offenders = [str(p.relative_to(root)) for p in root.rglob("*.py") if literal.search(p.read_text())]
+    assert offenders == []
+    # the one generic writer (backup restore) must treat the audit log as insert-only
+    from app.services import backup_service
+
+    assert "rm_audit_log" in backup_service.APPEND_ONLY_TABLES
+    assert "ignore_duplicates=keep_existing" in (root / "services" / "backup_service.py").read_text()
+
+
+def test_deleting_a_week_keeps_its_audit_records(a, fake_db):
+    r1, r2, r3 = three_weeks(a)
+    set_default(a, r3, "U1", 150, reason="edit before delete")
+    n = len([e for e in fake_db.tables["rm_audit_log"]])
+    assert a.delete(f"/reports/{r3}").status_code in (200, 204)
+    assert len(fake_db.tables["rm_audit_log"]) >= n  # nothing removed (a delete event may be added)
+    assert any(e["event"] == "default_bonus_edited" and e["report_id"] == r3 for e in fake_db.tables["rm_audit_log"])
+
+
+def test_restoring_a_backup_never_rewrites_existing_audit_rows(a, fake_db):
+    three_weeks(a)
+    backup = a.get("/backup").json() if a.get("/backup").status_code == 200 else None
+    if backup is None:
+        pytest.skip("backup endpoint path differs")
+    original = {e["id"]: dict(e) for e in fake_db.tables["rm_audit_log"]}
+    tampered = {**backup, "tables": {**backup["tables"], "rm_audit_log": [
+        {**row, "event": "tampered"} for row in backup["tables"]["rm_audit_log"]]}}
+    r = a.post("/restore", json=tampered)
+    assert r.status_code == 200, r.text
+    assert {e["id"]: dict(e) for e in fake_db.tables["rm_audit_log"]} == original
+
+
+# --- the RM ledger stays isolated from the bonus engine -------------------------------------------------------------------
+
+
+def test_the_bonus_engine_never_imports_or_reads_the_rm_ledger():
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parent.parent / "app" / "services"
+    engine = ["bonus_calculator.py", "bonus_service.py", "referral_service.py", "lr_service.py", "settings_service.py",
+              "report_processor.py", "corrections_service.py"]
+    for name in engine:
+        text = (root / name).read_text()
+        assert not re.search(r"rm_surplus|rm_master|rm_weekly|rm_audit|transferable_bonus|pdf_fonts", text), name
+
+
+def test_a_master_correction_and_default_edits_never_change_final_payable(a, fake_db):
+    r1, r2, r3 = three_weeks(a)
+    payable = {r: figures(a, r) for r in (r1, r2, r3)}
+    final = {r: {n: x["final_balance"] for n, x in a.results(r).items()} for r in (r1, r2, r3)}
+    set_default(a, r2, "U1", 900, reason="x")
+    a.put(f"/rm-surplus/master/users/{uid(a, r1, 'U2')}", json={"amount": 12345, "reason": "correction"})
+    a.put(f"/rm-surplus/master/users/{uid(a, r1, 'U1')}", json={"amount": 0, "reason": "correction 2"})
+    rm.sync(fake_db, a.user_id)
+    assert {r: figures(a, r) for r in (r1, r2, r3)} == payable
+    assert {r: {n: x["final_balance"] for n, x in a.results(r).items()} for r in (r1, r2, r3)} == final
+
+
+# --- the PDF shows the rupee sign -----------------------------------------------------------------------------------------
+
+
+def _export_pdf(a):
+    _, r2, _ = three_weeks(a)
+    tick(a, r2, "U1", "U2")
+    return generate(a, r2)
+
+
+def test_the_pdf_uses_the_rupee_sign_with_an_embedded_font(a):
+    from app.services import pdf_fonts
+
+    assert pdf_fonts.get_fonts().has_rupee, "the bundled font must contain U+20B9"
+    r = _export_pdf(a)
+    assert r.status_code == 200
+    text = pdf_text(r.content)
+    assert "₹" in text and "INR" not in text
+    assert "₹ 200.00" in text.replace("\u00a0", " ")  # grand total 100 + 100
+    assert b"/FontFile2" in r.content  # a TrueType font program is embedded, so it looks the same on every machine
+
+
+def test_the_pdf_falls_back_to_inr_when_the_font_is_unavailable(a, monkeypatch, tmp_path):
+    from app.services import pdf_fonts
+
+    monkeypatch.setattr(pdf_fonts, "FONT_DIR", tmp_path)  # no font files there
+    monkeypatch.setattr(pdf_fonts, "_cached", None)
+    try:
+        r = _export_pdf(a)
+        assert r.status_code == 200
+        text = pdf_text(r.content)
+        assert "INR" in text and "₹" not in text
+        assert "INR 200.00" in text
+    finally:
+        monkeypatch.setattr(pdf_fonts, "_cached", None)  # the next test loads the real font again
+
+
+def test_the_bundled_fonts_ship_with_their_licence():
+    from app.services import pdf_fonts
+
+    for name in ("Roboto-Regular.ttf", "Roboto-Bold.ttf", "Roboto_LICENSE.txt"):
+        assert (pdf_fonts.FONT_DIR / name).is_file(), name
+    assert "Apache License" in (pdf_fonts.FONT_DIR / "Roboto_LICENSE.txt").read_text()

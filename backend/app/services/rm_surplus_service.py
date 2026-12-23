@@ -44,6 +44,7 @@ from app.schemas.rm_surplus import (
     MasterImportResult,
     MasterPreview,
     MasterStatus,
+    MIN_REASON_LENGTH,
     PendingMasterEntry,
     RmSurplusChange,
     UnresolvedUser,
@@ -68,6 +69,7 @@ from app.services.reports_service import (
 )
 from app.services.rm_surplus_calculator import (
     DEFAULT_BONUS,
+    MIN_DEFAULT_BONUS,
     FLAG_BASELINE_WEEK,
     compute_week,
     dec,
@@ -358,16 +360,30 @@ def _rollback_master(db: Client, owner_id: str, import_id: str, storage_path: Op
 # --- master SURPLUS: admin resolution ------------------------------------------------------------------------------
 
 
-def set_master_entry(db: Client, owner_id: str, user_id: str, amount: float, note: Optional[str]) -> dict:
-    """The admin's explicit initial surplus for one user (also a correction of a PDF value). Audited; the
-    PDF's own value is kept in `pdf_amount`. Re-syncs the ledger."""
+def set_master_entry(db: Client, owner_id: str, user_id: str, amount: float, reason: str) -> dict:
+    """The admin's explicit initial surplus for one user (also a correction of a PDF value).
+
+    * A REASON is mandatory (3+ characters): it is kept on the entry and in the audit log.
+    * The PDF's own value stays in `pdf_amount`; a later correction never overwrites it.
+    * The ledger is re-derived (sync): every later week of this user re-chains from the new value. Snapshot rows
+      are updated in place, never deleted, edited Default Bonus values are kept, and the audit entry records each
+      week's closing surplus before and after, so the earlier figures stay on record.
+    """
+    reason = (reason or "").strip()
+    if len(reason) < MIN_REASON_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"A reason of at least {MIN_REASON_LENGTH} characters is required for a master surplus value.",
+            headers={"X-Error-Code": "rm_reason_required"},
+        )
     users = {u["id"]: u for u in _users(db, owner_id)}
     if not is_valid_uuid(user_id) or user_id not in users:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such user.")
     value = money(amount)
-    note = (note or "").strip() or None
+    note = reason
     with _owner_lock(owner_id):
         existing = next((e for e in _entry_rows(db, owner_id) if e.get("user_id") == user_id), None)
+        before = _user_weeks(db, owner_id, user_id)
         now = ist_now().isoformat()
         if existing is None:
             db.table("rm_master_surplus_entries").insert(
@@ -386,12 +402,31 @@ def set_master_entry(db: Client, owner_id: str, user_id: str, amount: float, not
             db.table("rm_master_surplus_entries").update(
                 {"amount": _num(value), "source": "manual", "pdf_amount": pdf_amount, "note": note, "updated_at": now}
             ).eq("owner_id", owner_id).eq("id", existing["id"]).execute()
-        audit(db, owner_id, "master_user_set", user_id=user_id, details={
-            "username": users[user_id].get("name"), "old_amount": old, "new_amount": float(value), "note": note,
-        })
         sync(db, owner_id)
+        after = _user_weeks(db, owner_id, user_id)
+        changed = [
+            {"report_id": rid, "closing_before": before.get(rid), "closing_after": closing}
+            for rid, closing in after.items() if before.get(rid) != closing
+        ]
+        audit(db, owner_id, "master_user_set", user_id=user_id, details={
+            "username": users[user_id].get("name"), "old_amount": old, "new_amount": float(value), "reason": reason,
+            "weeks_recalculated": len(changed), "closing_surplus_changes": changed[:AUDIT_MAX_WEEKS],
+            "closing_surplus_changes_truncated": len(changed) > AUDIT_MAX_WEEKS,
+        })
     return {"user_id": user_id, "username": users[user_id].get("name") or "", "amount": float(value),
             "source": "manual", "note": note}
+
+
+AUDIT_MAX_WEEKS = 500  # a user has one snapshot per week: far more than a few years of weeks
+
+
+def _user_weeks(db: Client, owner_id: str, user_id: str) -> Dict[str, Optional[float]]:
+    """report_id -> this user's closing surplus (None = not computable) for every week that has a snapshot."""
+    rows = fetch_all(
+        lambda a, b: db.table("rm_weekly_surplus").select("report_id, closing_surplus").eq("owner_id", owner_id)
+        .eq("user_id", user_id).order("id").range(a, b).execute()
+    )
+    return {r["report_id"]: (None if r.get("closing_surplus") is None else float(r["closing_surplus"])) for r in rows}
 
 
 def set_master_start(db: Client, owner_id: str, starts_on: Optional[str]) -> MasterImportInfo:
@@ -666,8 +701,8 @@ def set_default_bonus(db: Client, owner_id: str, report: dict, user_id: str, val
             headers={"X-Error-Code": "rm_report_not_calculated"},
         )
     new_value = money(value)
-    if new_value < 0:
-        raise HTTPException(status_code=422, detail="The Default Bonus cannot be negative.")
+    if new_value < MIN_DEFAULT_BONUS:  # the schema checks this too; this keeps every caller of the service safe
+        raise HTTPException(status_code=422, detail="The Default Bonus cannot be below Rs 100.")
     with _owner_lock(owner_id):
         ensure_synced(db, owner_id, report)
         snap = next((s for s in _snapshots(db, owner_id, report["id"]) if s["user_id"] == user_id), None)

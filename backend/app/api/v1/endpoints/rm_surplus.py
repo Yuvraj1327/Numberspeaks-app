@@ -6,6 +6,7 @@ RM Report endpoints: master SURPLUS, running Surplus Ledger, Default Bonus, Tran
     POST /rm-surplus/master                        confirm the (one-time) import
     PUT  /rm-surplus/master/users/{user_id}        the admin's explicit initial surplus for one user
     PUT  /rm-surplus/master/start                  first week the ledger covers
+    POST /rm-surplus/resync                        re-derive this admin's ledger (idempotent; e.g. after a migration)
 
     GET  /reports/{id}/rm-surplus                  the week's ledger rows (opening / default / actual / addition / closing)
     PUT  /reports/{id}/rm-surplus/{user_id}/default-bonus
@@ -26,6 +27,7 @@ from supabase import Client
 from app.api.deps import CurrentUser, get_current_user, get_db, get_report_or_404
 from app.api.v1.endpoints.carry_forward import _read_pdf_upload
 from app.schemas.rm_surplus import (
+    ResyncOut,
     DefaultBonusUpdate,
     LedgerRow,
     LedgerSummary,
@@ -90,7 +92,18 @@ def set_master_entry(
     current_user: CurrentUser = Depends(get_current_user),
     db: Client = Depends(get_db),
 ) -> MasterEntryOut:
-    return MasterEntryOut(**rm_surplus_service.set_master_entry(db, current_user.id, user_id, body.amount, body.note))
+    return MasterEntryOut(**rm_surplus_service.set_master_entry(db, current_user.id, user_id, body.amount, body.reason))
+
+
+@router.post("/rm-surplus/resync", response_model=ResyncOut,
+             summary="Re-derive the whole ledger of this admin from the stored data (idempotent, never deletes a snapshot)")
+async def resync(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ResyncOut:
+    result = await run_in_threadpool(lambda: rm_surplus_service.sync(db, current_user.id))
+    return ResyncOut(created=result.created, updated=result.updated, unchanged=result.unchanged,
+                     linked_master_entries=result.linked_master_entries)
 
 
 @router.put("/rm-surplus/master/start", response_model=MasterImportInfo, summary="Change the first week the ledger covers")

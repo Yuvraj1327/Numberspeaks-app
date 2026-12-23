@@ -34,6 +34,7 @@ Number = Union[int, float, str, Decimal]
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 DEFAULT_BONUS = Decimal("100.00")  # the initial Default Bonus of every user and week
+MIN_DEFAULT_BONUS = Decimal("100.00")  # business rule: a Default Bonus is never below Rs 100 per user per week
 ACTUAL_FLOOR: Optional[Decimal] = ZERO  # see the module docstring; None = no floor
 
 FLAG_NEGATIVE_FLOORED = "negative_actual_floored"
