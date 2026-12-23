@@ -58,7 +58,7 @@ class _ReportsTabState extends State<ReportsTab> {
       });
     }
     try {
-      final reports = await context.read<ReportRepository>().listReports();
+      final reports = await context.read<ReportRepository>().listReports(includeArchived: _showArchived);
       if (!mounted) return;
       setState(() {
         _reports = reports;
@@ -75,6 +75,9 @@ class _ReportsTabState extends State<ReportsTab> {
   }
 
   final Set<String> _deleting = {};
+
+  /// Archived reports are hidden from the list unless this is on. Hiding is display only.
+  bool _showArchived = false;
 
   /// 0 = all, 1 = completed, 2 = still being processed (not yet calculated).
   int _tab = 0;
@@ -172,6 +175,35 @@ class _ReportsTabState extends State<ReportsTab> {
     ));
   }
 
+  Future<void> _archive(ReportSummary report) async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (context) => _ArchiveDialog(name: report.fileName.isNotEmpty ? report.fileName : report.title),
+    );
+    if (reason == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<ReportRepository>().archiveReport(report.reportId, reason: reason);
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('Report hidden from the list. Nothing was deleted or recalculated.')));
+      _load(silent: true);
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not hide the report. ${e.userMessage}')));
+    }
+  }
+
+  Future<void> _restore(ReportSummary report) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await context.read<ReportRepository>().unarchiveReport(report.reportId);
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('Report is shown in the list again.')));
+      _load(silent: true);
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not restore the report. ${e.userMessage}')));
+    }
+  }
+
   Future<void> _editDates(ReportSummary report) async {
     final outcome = await showEditWeekDatesDialog(context, report);
     if (outcome == null || !mounted) return;
@@ -230,7 +262,20 @@ class _ReportsTabState extends State<ReportsTab> {
             selected: _tab,
             onChanged: (i) => setState(() => _tab = i),
           ),
-          const SizedBox(height: AppSpacing.md),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilterChip(
+              key: const Key('show-archived'),
+              label: const Text('Show archived'),
+              avatar: const Icon(Icons.inventory_2_outlined, size: 18),
+              selected: _showArchived,
+              onSelected: (v) {
+                setState(() => _showArchived = v);
+                _load(silent: true);
+              },
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
           if (_loading)
             const Padding(
               padding: EdgeInsets.only(top: AppSpacing.xl),
@@ -270,6 +315,8 @@ class _ReportsTabState extends State<ReportsTab> {
                     report: report,
                     deleting: _deleting.contains(report.reportId),
                     onDelete: () => _confirmDelete(report),
+                    onArchive: report.archived ? null : () => _archive(report),
+                    onRestore: report.archived ? () => _restore(report) : null,
                     onEditDates: () => _editDates(report),
                     onUserTable: () => Navigator.of(context).pushNamed(
                         AppRoutes.userTable,
@@ -312,6 +359,10 @@ class ReportCard extends StatelessWidget {
   final VoidCallback? onDelete;
   final bool deleting;
 
+  /// When set (Reports tab), a button hides the report from the list (archive). [onRestore] undoes it.
+  final VoidCallback? onArchive;
+  final VoidCallback? onRestore;
+
   /// When set (Reports tab), the card offers to attach / replace this week's SURPLUS PDF.
   final VoidCallback? onCarryForward;
 
@@ -325,6 +376,8 @@ class ReportCard extends StatelessWidget {
       {super.key,
       required this.report,
       this.onDelete,
+      this.onArchive,
+      this.onRestore,
       this.deleting = false,
       this.onCarryForward,
       this.onEditDates,
@@ -559,6 +612,27 @@ class ReportCard extends StatelessWidget {
                         ),
                   const SizedBox(width: AppSpacing.sm + 2),
                 ],
+                if (onArchive != null || onRestore != null) ...[
+                  Tooltip(
+                    message: onRestore != null ? 'Show in the list again' : 'Hide from the list (archive)',
+                    child: Material(
+                      color: AppTheme.textMuted.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        key: Key(onRestore != null ? 'restore-report' : 'archive-report'),
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: deleting ? null : (onRestore ?? onArchive),
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Icon(onRestore != null ? Icons.unarchive_outlined : Icons.inventory_2_outlined,
+                              color: AppTheme.textMuted),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm + 2),
+                ],
                 // Expanded: the theme's buttons are full-width, which a Row needs bounded.
                 Expanded(
                   child: OutlinedButton.icon(
@@ -585,6 +659,65 @@ class ReportCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+
+/// Asks why a report is being hidden. Owns its controller so it is disposed with the dialog, not before.
+class _ArchiveDialog extends StatefulWidget {
+  final String name;
+
+  const _ArchiveDialog({required this.name});
+
+  @override
+  State<_ArchiveDialog> createState() => _ArchiveDialogState();
+}
+
+class _ArchiveDialogState extends State<_ArchiveDialog> {
+  final TextEditingController _reason = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final reason = _reason.text.trim();
+    if (reason.length < 3) {
+      setState(() => _error = 'A reason is required (at least 3 characters).');
+      return;
+    }
+    Navigator.of(context).pop(reason);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const Key('archive-dialog'),
+      scrollable: true,
+      title: const Text('Hide this report?'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          '"${widget.name}" will be hidden from the Reports list. Nothing is deleted or recalculated: its results, '
+          'carry-forward balances and surplus records stay, and later weeks keep using them. '
+          'Turn on "Show archived" to see it, or restore it any time.',
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        TextField(
+          key: const Key('archive-reason'),
+          controller: _reason,
+          autofocus: true,
+          decoration: InputDecoration(labelText: 'Reason (required)', errorText: _error),
+          onSubmitted: (_) => _submit(),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(key: const Key('archive-confirm'), onPressed: _submit, child: const Text('Hide')),
+      ],
     );
   }
 }

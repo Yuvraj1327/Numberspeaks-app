@@ -69,7 +69,8 @@ class ReportRepository extends ChangeNotifier {
 
   // --- Reports ----------------------------------------------------------
 
-  Future<List<ReportSummary>> listReports() => _reportsApi.listReports();
+  Future<List<ReportSummary>> listReports({bool includeArchived = false}) =>
+      _reportsApi.listReports(includeArchived: includeArchived);
 
   Future<ReportSummary> getReport(String reportId) => _reportsApi.getReport(reportId);
 
@@ -78,6 +79,19 @@ class ReportRepository extends ChangeNotifier {
   Future<void> deleteReport(String reportId) async {
     await _reportsApi.deleteReport(reportId);
     _changed();
+  }
+
+  /// Hides a report from the list (reason required). The report keeps feeding every calculation.
+  Future<ReportSummary> archiveReport(String reportId, {required String reason}) async {
+    final summary = await _reportsApi.archiveReport(reportId, reason: reason);
+    _changed();
+    return summary;
+  }
+
+  Future<ReportSummary> unarchiveReport(String reportId) async {
+    final summary = await _reportsApi.unarchiveReport(reportId);
+    _changed();
+    return summary;
   }
 
   Future<UserTableData> getUserTable(String reportId) => _reportsApi.getUserTable(reportId);

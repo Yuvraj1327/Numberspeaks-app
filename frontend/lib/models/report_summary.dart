@@ -28,6 +28,10 @@ class ReportSummary {
   final String? carryForwardSubmittedAt;
   final int? carryForwardMatchedCount;
 
+  /// Archived = hidden from the Reports list only. The report still takes part in every calculation.
+  final bool archived;
+  final String? archiveReason;
+
   const ReportSummary({
     required this.reportId,
     required this.fileName,
@@ -43,6 +47,8 @@ class ReportSummary {
     this.carryForwardVersion,
     this.carryForwardSubmittedAt,
     this.carryForwardMatchedCount,
+    this.archived = false,
+    this.archiveReason,
   });
 
   bool get hasCarryForward => carryForwardFileName != null && carryForwardFileName!.isNotEmpty;
@@ -73,6 +79,8 @@ class ReportSummary {
       carryForwardSubmittedAt: json['carry_forward_submitted_at'] as String?,
       carryForwardMatchedCount:
           json['carry_forward_matched_count'] == null ? null : toInt(json['carry_forward_matched_count']),
+      archived: json['archived'] == true,
+      archiveReason: json['archive_reason'] as String?,
     );
   }
 }

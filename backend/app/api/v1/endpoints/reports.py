@@ -27,7 +27,7 @@ from supabase import Client
 
 from app.api.deps import CurrentUser, assert_report_modifiable, get_current_user, get_db, get_report_or_404
 from app.schemas.bonus import BonusResult, RowCorrection
-from app.schemas.report import ReportPeriodUpdate, ReportSummary, UploadReportResponse
+from app.schemas.report import ReportArchiveRequest, ReportPeriodUpdate, ReportSummary, UploadReportResponse
 from app.schemas.validation import ValidationSummary
 from app.services.corrections_service import apply_row_correction
 from app.services.report_locks import report_busy_guard
@@ -46,6 +46,7 @@ from app.services.reports_service import (
     get_bonus_results_for_report,
     list_reports,
     save_extracted_records,
+    set_archived,
     to_bonus_result,
     to_report_summary,
     update_report_file_path,
@@ -74,11 +75,54 @@ def _with_carry_forward(summary: ReportSummary, active: Optional[dict]) -> Repor
 
 @router.get("", response_model=List[ReportSummary], summary="List this admin's reports (history), newest first")
 def list_my_reports(
+    include_archived: bool = False,
     current_user: CurrentUser = Depends(get_current_user),
     db: Client = Depends(get_db),
 ) -> List[ReportSummary]:
+    """Archived reports are hidden unless include_archived=true. Hiding is display only: they still take part in
+    every calculation (see list_reports)."""
     carry = carry_forward_service.active_imports_by_report(db, current_user.id)  # one query for all weeks
-    return [_with_carry_forward(to_report_summary(row), carry.get(row["id"])) for row in list_reports(db, current_user.id)]
+    return [
+        _with_carry_forward(to_report_summary(row), carry.get(row["id"]))
+        for row in list_reports(db, current_user.id, include_archived=include_archived)
+    ]
+
+
+@router.post(
+    "/{report_id}/archive",
+    response_model=ReportSummary,
+    summary="Hide a report from the Reports list. Nothing is deleted or recalculated.",
+)
+def archive_one_report(
+    report_id: str,
+    body: ReportArchiveRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ReportSummary:
+    with report_busy_guard(report_id, "archiving"):
+        report = get_report_or_404(db, current_user.id, report_id)
+        row = set_archived(db, current_user.id, report, body.reason)
+        rm_surplus_service.audit(db, current_user.id, "report_archived", report_id=report_id,
+                                 details={"reason": body.reason, "file_name": report.get("file_name")})
+    return to_report_summary({**report, **row})
+
+
+@router.post(
+    "/{report_id}/unarchive",
+    response_model=ReportSummary,
+    summary="Show an archived report in the Reports list again",
+)
+def unarchive_one_report(
+    report_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ReportSummary:
+    with report_busy_guard(report_id, "restoring"):
+        report = get_report_or_404(db, current_user.id, report_id)
+        row = set_archived(db, current_user.id, report, None)
+        rm_surplus_service.audit(db, current_user.id, "report_unarchived", report_id=report_id,
+                                 details={"file_name": report.get("file_name")})
+    return to_report_summary({**report, **row})
 
 
 @router.get("/{report_id}", response_model=ReportSummary, summary="Get one report")

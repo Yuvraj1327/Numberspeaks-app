@@ -110,8 +110,15 @@ def get_report(db: Client, owner_id: str, report_id: str) -> Optional[dict]:
     return res.data[0] if res.data else None
 
 
-def list_reports(db: Client, owner_id: str) -> List[dict]:
-    """All of this admin's reports, latest period first (see report_sort_key)."""
+def is_archived(row: dict) -> bool:
+    return bool(row.get("archived_at"))
+
+
+def list_reports(db: Client, owner_id: str, include_archived: bool = True) -> List[dict]:
+    """All of this admin's reports, latest period first (see report_sort_key).
+
+    Archived reports are INCLUDED by default: every calculation (carry-forward chain, RM ledger, Smart Date
+    Correction, duplicate-period checks) must keep seeing them. Only the Reports list passes False."""
     rows = fetch_all(
         lambda a, b: db.table("reports")
         .select("*")
@@ -121,6 +128,8 @@ def list_reports(db: Client, owner_id: str) -> List[dict]:
         .range(a, b)
         .execute()
     )
+    if not include_archived:
+        rows = [r for r in rows if not is_archived(r)]
     return sorted(rows, key=report_sort_key, reverse=True)
 
 
@@ -145,7 +154,29 @@ def to_report_summary(row: dict) -> ReportSummary:
         user_count=row.get("user_count"),
         payable_user_count=row.get("payable_user_count"),
         total_payable=_f(row.get("total_payable")),
+        archived=is_archived(row),
+        archived_at=row.get("archived_at"),
+        archive_reason=row.get("archived_reason"),
     )
+
+
+def set_archived(db: Client, owner_id: str, report: dict, reason: Optional[str]) -> dict:
+    """Archive (reason given) or restore (reason None). Writes the two flag columns and nothing else."""
+    from fastapi import HTTPException, status  # local imports: this module's own imports stay as they were
+    from app.services.carry_forward_service import ist_now  # it imports this module
+
+    values = {"archived_at": ist_now().isoformat() if reason else None, "archived_reason": reason}
+    try:
+        res = db.table("reports").update(values).eq("owner_id", owner_id).eq("id", report["id"]).execute()
+    except Exception as exc:  # noqa: BLE001
+        text = safe_error(exc)
+        if "archived_" in text or "42703" in text or "PGRST204" in text:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Archiving is not set up yet: run backend/supabase/reports_archive_schema.sql in Supabase first.",
+            ) from exc
+        raise
+    return res.data[0] if res.data else {**report, **values}
 
 
 def create_report(

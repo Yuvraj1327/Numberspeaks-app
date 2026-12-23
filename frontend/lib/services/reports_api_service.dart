@@ -18,8 +18,9 @@ class ReportsApiService {
   final ApiClient _client;
 
   /// GET /api/v1/reports — this admin's report history, newest first.
-  Future<List<ReportSummary>> listReports() async {
-    final list = await _client.getList('/reports');
+  /// Archived reports are left out unless [includeArchived] is true.
+  Future<List<ReportSummary>> listReports({bool includeArchived = false}) async {
+    final list = await _client.getList('/reports', query: includeArchived ? {'include_archived': 'true'} : null);
     return list.map((e) => ReportSummary.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -32,6 +33,18 @@ class ReportsApiService {
   /// DELETE /api/v1/reports/{report_id} — removes the report, its results,
   /// referral/history records and stored PDF. Answers 204.
   Future<void> deleteReport(String reportId) => _client.delete('/reports/$reportId');
+
+  /// POST /api/v1/reports/{report_id}/archive — hides the report from the list. Nothing is deleted or recalculated.
+  Future<ReportSummary> archiveReport(String reportId, {required String reason}) async {
+    final json = await _client.post('/reports/$reportId/archive', body: {'reason': reason});
+    return ReportSummary.fromJson(json);
+  }
+
+  /// POST /api/v1/reports/{report_id}/unarchive — shows it in the list again.
+  Future<ReportSummary> unarchiveReport(String reportId) async {
+    final json = await _client.post('/reports/$reportId/unarchive');
+    return ReportSummary.fromJson(json);
+  }
 
   /// PATCH /api/v1/reports/{report_id}/period — changes the week's start / end dates only. The backend
   /// refuses (409) a change that repeats another week's exact dates or would make a saved calculation wrong;

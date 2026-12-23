@@ -8,7 +8,7 @@ the source report.
 
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class SheetReferralRow(BaseModel):
@@ -95,3 +95,21 @@ class ReportSummary(BaseModel):
     carry_forward_version: Optional[int] = None
     carry_forward_submitted_at: Optional[str] = None
     carry_forward_matched_count: Optional[int] = None
+    # Archived = hidden from the Reports list only; the report still takes part in every calculation.
+    archived: bool = False
+    archived_at: Optional[str] = None
+    archive_reason: Optional[str] = None
+
+
+class ReportArchiveRequest(BaseModel):
+    """Why a report is being hidden (kept on the report and in the audit log)."""
+
+    reason: str = Field(..., min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("A reason is required (at least 3 characters).")
+        return v
