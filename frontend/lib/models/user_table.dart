@@ -1,8 +1,11 @@
 import 'bonus_result.dart' show toDoubleOrNull;
+import 'rm_surplus.dart' show LedgerRow, LedgerStatus;
 
 /// The User-wise Report Table of ONE weekly report (RM REPORT layout). Mirrors app/schemas/user_table.py.
 ///
-/// Everything is read-only reference data. Missing values stay null — they are never shown as 0.
+/// Surplus Bonus is the Closing Surplus of the RM running surplus ledger; Actual Bonus is the week's existing
+/// bonus result (T.B) and Default Bonus the week's snapshot. None of them is part of Final Payable. Missing
+/// values stay null — they are never shown as 0.
 
 class UserTableColumnInfo {
   final String key;
@@ -31,11 +34,25 @@ class UserTableRow {
   final String userId;
   final String username;
   final String? clientId;
+
+  /// The Closing Surplus (null = it can't be computed yet; never 0).
   final double? surplusBonus;
 
-  /// 'imported' | 'not_in_pdf' | 'not_uploaded'
+  /// [LedgerStatus]: 'ok' | 'needs_master' | 'needs_actual' | 'blocked' | 'before_start' | 'not_calculated'.
   final String surplusStatus;
+  final double? openingSurplus;
+  final double? surplusAddition;
+  final double? closingSurplus;
+  final List<String> ledgerFlags;
   final double? weeklyPl;
+
+  /// The week's existing bonus result (T.B), as stored (a win can make it negative).
+  final double? actualBonus;
+  final double? defaultBonus;
+  final bool defaultBonusEdited;
+
+  /// The per-week SURPLUS PDF value (Carry Forward Bonus) — display only, unrelated to the ledger.
+  final double? carryForwardBonus;
   final double? transferredBonus;
 
   const UserTableRow({
@@ -43,20 +60,79 @@ class UserTableRow {
     required this.username,
     this.clientId,
     this.surplusBonus,
-    this.surplusStatus = 'not_uploaded',
+    this.surplusStatus = LedgerStatus.notCalculated,
+    this.openingSurplus,
+    this.surplusAddition,
+    this.closingSurplus,
+    this.ledgerFlags = const [],
     this.weeklyPl,
+    this.actualBonus,
+    this.defaultBonus,
+    this.defaultBonusEdited = false,
+    this.carryForwardBonus,
     this.transferredBonus,
   });
+
+  /// True when this row has a ledger snapshot (so Default Bonus can be edited).
+  bool get hasSnapshot => defaultBonus != null;
+
+  /// This row with the ledger figures the server returned after a Default Bonus edit.
+  UserTableRow withLedger(LedgerRow l) => UserTableRow(
+        userId: userId,
+        username: username,
+        clientId: clientId,
+        surplusBonus: l.closingSurplus,
+        surplusStatus: l.status,
+        openingSurplus: l.openingSurplus,
+        surplusAddition: l.surplusAddition,
+        closingSurplus: l.closingSurplus,
+        ledgerFlags: l.flags,
+        weeklyPl: weeklyPl,
+        actualBonus: l.actualBonus,
+        defaultBonus: l.defaultBonus,
+        defaultBonusEdited: l.defaultBonusEdited,
+        carryForwardBonus: carryForwardBonus,
+        transferredBonus: transferredBonus,
+      );
 
   factory UserTableRow.fromJson(Map<String, dynamic> json) => UserTableRow(
         userId: json['user_id'] as String? ?? '',
         username: json['username'] as String? ?? '',
         clientId: json['client_id'] as String?,
         surplusBonus: toDoubleOrNull(json['surplus_bonus']),
-        surplusStatus: json['surplus_status'] as String? ?? 'not_uploaded',
+        surplusStatus: json['surplus_status'] as String? ?? LedgerStatus.notCalculated,
+        openingSurplus: toDoubleOrNull(json['opening_surplus']),
+        surplusAddition: toDoubleOrNull(json['surplus_addition']),
+        closingSurplus: toDoubleOrNull(json['closing_surplus']),
+        ledgerFlags: (json['ledger_flags'] as List<dynamic>? ?? []).cast<String>(),
         weeklyPl: toDoubleOrNull(json['weekly_pl']),
+        actualBonus: toDoubleOrNull(json['actual_bonus']),
+        defaultBonus: toDoubleOrNull(json['default_bonus']),
+        defaultBonusEdited: json['default_bonus_edited'] as bool? ?? false,
+        carryForwardBonus: toDoubleOrNull(json['carry_forward_bonus']),
         transferredBonus: toDoubleOrNull(json['transferred_bonus']),
       );
+}
+
+/// How a Surplus value is shown: the amount, or a dash with the reason it is missing.
+class SurplusDisplay {
+  final String value;
+  final String? note;
+  final bool hasAmount;
+
+  const SurplusDisplay(this.value, this.note, this.hasAmount);
+
+  factory SurplusDisplay.from({
+    required double? amount,
+    required String status,
+    required String Function(double) money,
+  }) {
+    if (amount != null) {
+      return SurplusDisplay(money(amount), 'Closing Surplus of the running surplus ledger', true);
+    }
+    final why = LedgerStatus.explain(status);
+    return SurplusDisplay('—', why.isEmpty ? 'No surplus value yet' : why, false);
+  }
 }
 
 class UserTableData {
@@ -67,6 +143,12 @@ class UserTableData {
   final String fileName;
   final String status;
   final String? carryForwardFileName;
+
+  /// The master SURPLUS PDF has been imported.
+  final bool masterImported;
+
+  /// Users of this week the ledger can't compute (admin review).
+  final int ledgerReviewCount;
   final List<UserTableColumnInfo> columns;
   final List<UserTableRow> rows;
 
@@ -82,6 +164,8 @@ class UserTableData {
     required this.fileName,
     required this.status,
     required this.carryForwardFileName,
+    this.masterImported = true,
+    this.ledgerReviewCount = 0,
     required this.columns,
     required this.rows,
     this.selectedUserIds = const [],
@@ -95,6 +179,8 @@ class UserTableData {
         fileName: json['file_name'] as String? ?? '',
         status: json['status'] as String? ?? '',
         carryForwardFileName: json['carry_forward_file_name'] as String?,
+        masterImported: json['master_imported'] as bool? ?? true,
+        ledgerReviewCount: (json['ledger_review_count'] as num?)?.toInt() ?? 0,
         columns: (json['columns'] as List<dynamic>? ?? [])
             .map((e) => UserTableColumnInfo.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -124,6 +210,10 @@ class UserTableTotals {
   final int weeklyPlCount;
   final double transferred;
   final int transferredCount;
+  final double defaultBonus;
+  final int defaultBonusCount;
+  final double actualBonus;
+  final int actualBonusCount;
 
   const UserTableTotals({
     required this.users,
@@ -133,11 +223,15 @@ class UserTableTotals {
     required this.weeklyPlCount,
     required this.transferred,
     required this.transferredCount,
+    this.defaultBonus = 0,
+    this.defaultBonusCount = 0,
+    this.actualBonus = 0,
+    this.actualBonusCount = 0,
   });
 
   factory UserTableTotals.of(Iterable<UserTableRow> rows) {
-    var users = 0, surplusN = 0, plN = 0, sentN = 0;
-    var surplus = 0.0, pl = 0.0, sent = 0.0;
+    var users = 0, surplusN = 0, plN = 0, sentN = 0, defaultN = 0, actualN = 0;
+    var surplus = 0.0, pl = 0.0, sent = 0.0, defaults = 0.0, actual = 0.0;
     for (final r in rows) {
       users++;
       if (r.surplusBonus != null) {
@@ -152,6 +246,14 @@ class UserTableTotals {
         sent += r.transferredBonus!;
         sentN++;
       }
+      if (r.defaultBonus != null) {
+        defaults += r.defaultBonus!;
+        defaultN++;
+      }
+      if (r.actualBonus != null) {
+        actual += r.actualBonus!;
+        actualN++;
+      }
     }
     // Rounded to 2 dp so repeated float additions never show 0.30000000000000004.
     double two(double v) => (v * 100).roundToDouble() / 100;
@@ -163,6 +265,10 @@ class UserTableTotals {
       weeklyPlCount: plN,
       transferred: two(sent),
       transferredCount: sentN,
+      defaultBonus: two(defaults),
+      defaultBonusCount: defaultN,
+      actualBonus: two(actual),
+      actualBonusCount: actualN,
     );
   }
 }

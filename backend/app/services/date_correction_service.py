@@ -53,7 +53,7 @@ from app.schemas.date_correction import (
     ReferralChange,
     UserChange,
 )
-from app.services import referral_service, report_period_service
+from app.services import referral_service, report_period_service, rm_surplus_service
 from app.services.bonus_calculator import BASIS_BASELINE, BASIS_FIRST_REPORT, FIRST_REPORT_MODES
 from app.services.bonus_service import FirstReportChoiceRequired, run_bonus_calculation
 from app.services.carry_forward_service import ist_now, TIMEZONE_NAME
@@ -343,8 +343,9 @@ def _changes_of(sim: Simulation) -> List[UserChange]:
     return out
 
 
-def _token(plan: Plan, changes: List[UserChange]) -> str:
+def _token(plan: Plan, changes: List[UserChange], rm_changes=()) -> str:
     body = {
+        "rm": [c.model_dump() for c in rm_changes],
         "report": plan.report["id"], "start": plan.start, "end": plan.end,
         "affected": [r["id"] for r in plan.affected],
         "flips": sorted((f["link_id"], f["effect"]) for f in plan.flips),
@@ -401,7 +402,16 @@ def build_preview(db: Client, owner_id: str, report: dict, start: str, end: str,
     )
     preview.user_changes = ranked[:MAX_PREVIEW_ROWS]
     preview.user_changes_truncated = len(changes) > MAX_PREVIEW_ROWS
-    preview.preview_token = _token(plan, changes)
+
+    # RM running surplus: the same recalculated T.B, replayed through the ledger in the NEW week order (read-only).
+    rm_changes = rm_surplus_service.preview_correction_impact(
+        db, owner_id, list_reports(db, owner_id), plan.new_reports,
+        {item.report["id"]: {uid: f.get("total_bonus") for uid, f in item.new.items()} for item in sim.reports},
+    )
+    preview.rm_surplus_changes = rm_changes[:MAX_PREVIEW_ROWS]
+    preview.rm_surplus_changes_total = len(rm_changes)
+    preview.rm_surplus_changes_truncated = len(rm_changes) > MAX_PREVIEW_ROWS
+    preview.preview_token = _token(plan, changes, rm_changes)
     return preview, plan, sim
 
 

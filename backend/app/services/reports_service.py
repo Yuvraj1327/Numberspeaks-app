@@ -255,7 +255,7 @@ def delete_report(db: Client, owner_id: str, report: dict) -> bool:
     db.table("reports").delete().eq("owner_id", owner_id).eq("id", report_id).execute()
     for table in (
         "date_correction_adjustments", "report_date_correction_lines", "report_date_corrections",
-        "user_table_selections", "carry_forward_entries", "carry_forward_imports", "lr_bonus_history", "lr_bonus_ledger",
+        "user_table_selections", "rm_weekly_surplus", "carry_forward_entries", "carry_forward_imports", "lr_bonus_history", "lr_bonus_ledger",
         "calculation_history", "referral_entries", "bonus_results",
     ):
         db.table(table).delete().eq("owner_id", owner_id).eq("report_id", report_id).execute()

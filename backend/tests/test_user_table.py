@@ -26,6 +26,8 @@ needs_real = pytest.mark.skipif(
 
 LABELS = ["Username", "Client Activity", "Surplus Bonus", "Weekly P/L", "Actual Bonus", "Default Bonus", "Checkbox",
           "Transferred Bonus"]
+# appended after the eight RM REPORT columns (the first eight keep their positions)
+EXTRA = ["Opening Surplus", "Surplus Addition", "Closing Surplus", "Ledger Status", "Carry Forward Bonus (SURPLUS PDF)"]
 
 
 def rm_usernames():
@@ -85,14 +87,17 @@ def test_real_rm_report_users_and_the_real_surplus_pdf(a, real_week):
     assert len(t["rows"]) == 348 == t["totals"]["users"]
     assert "04PRASHANTHR999" not in rows
     for name, row in rows.items():
-        assert row["surplus_status"] == "imported"
-        assert row["surplus_bonus"] == surplus[normalize_username(name)], name
+        # the per-week SURPLUS PDF (Carry Forward Bonus) keeps its own fields, unchanged
+        assert row["carry_forward_status"] == "imported"
+        assert row["carry_forward_bonus"] == surplus[normalize_username(name)], name
+        # the master SURPLUS was not imported: the RM ledger is flagged for review, never read as 0
+        assert row["surplus_bonus"] is None and row["surplus_status"] == "needs_master"
         assert row["weekly_pl"] is not None and row["transferred_bonus"] is None  # nothing recorded yet: blank, not 0
-    zeros = [n for n, r in rows.items() if r["surplus_bonus"] == 0]
-    assert len(zeros) >= 80 and all(rows[n]["surplus_status"] == "imported" for n in zeros)  # explicit zeros stay 0
-    assert rows["01REVANTHSM999"]["surplus_bonus"] == 4118 and rows["03SACHIN777"]["surplus_bonus"] == 0
-    assert t["totals"]["surplus_total"] == round(sum(r["surplus_bonus"] for r in t["rows"]), 2)
-    assert t["totals"]["surplus_count"] == 348 and t["totals"]["transferred_count"] == 0
+    zeros = [n for n, r in rows.items() if r["carry_forward_bonus"] == 0]
+    assert len(zeros) >= 80 and all(rows[n]["carry_forward_status"] == "imported" for n in zeros)  # explicit zeros stay 0
+    assert rows["01REVANTHSM999"]["carry_forward_bonus"] == 4118 and rows["03SACHIN777"]["carry_forward_bonus"] == 0
+    assert t["totals"]["surplus_count"] == 0 and t["totals"]["transferred_count"] == 0
+    assert t["ledger_review_count"] == 348 and t["master_imported"] is False
     assert t["carry_forward_file_name"] == "SURPLUS.pdf" and t["period_start"] == "2026-12-14"
 
 
@@ -104,13 +109,14 @@ def test_real_report_csv_has_the_rm_layout_and_every_user(a, real_week):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     assert 'filename="user-table-2026-12-14_2026-12-20.csv"' in r.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0] == LABELS and len(rows) == 349
+    assert rows[0] == LABELS + EXTRA and len(rows) == 349
     t = by_name(table(a, rid))
     for line in rows[1:]:
-        assert len(line) == 8
-        name, activity, surplus, pl, actual, default, box, sent = line
-        assert (activity, actual, default, box, sent) == ("", "", "", "", "")
-        assert float(surplus) == t[name]["surplus_bonus"] and float(pl) == t[name]["weekly_pl"]
+        assert len(line) == 13
+        name, activity, surplus, pl, actual, default, box, sent, opening, addition, closing, ledger, cf = line
+        assert (activity, surplus, box, sent, opening, addition, closing) == ("", "", "", "", "", "", "")
+        assert ledger == "needs_master" and float(cf) == t[name]["carry_forward_bonus"] and float(pl) == t[name]["weekly_pl"]
+        assert float(actual) == t[name]["actual_bonus"] and float(default) == 100
 
 
 # --- columns: only what is defined -------------------------------------------------------------------------
@@ -120,9 +126,10 @@ def test_columns_follow_rm_report_and_undefined_ones_are_marked(a):
     rid, _ = a.run_week([("U1", -1000)], "w.pdf")
     cols = table(a, rid)["columns"]
     assert [c["label"] for c in cols] == LABELS
-    assert {c["label"] for c in cols if not c["available"]} == {"Client Activity", "Actual Bonus", "Default Bonus"}
+    assert {c["label"] for c in cols if not c["available"]} == {"Client Activity"}
     row = table(a, rid)["rows"][0]
-    assert row["client_activity"] is None and row["actual_bonus"] is None and row["default_bonus"] is None
+    assert row["client_activity"] is None
+    assert row["actual_bonus"] == a.results(rid)["U1"]["total_bonus"] and row["default_bonus"] == 100
 
 
 def test_weekly_pl_and_payable_figures_are_the_existing_results(a):
@@ -135,18 +142,19 @@ def test_weekly_pl_and_payable_figures_are_the_existing_results(a):
 def test_without_a_surplus_pdf_the_value_is_missing_not_zero(a):
     rid, _ = a.run_week([("U1", -1000), ("U2", 0)], "w.pdf")
     t = table(a, rid)
-    assert all(r["surplus_bonus"] is None and r["surplus_status"] == "not_uploaded" for r in t["rows"])
+    assert all(r["carry_forward_bonus"] is None and r["carry_forward_status"] == "not_uploaded" for r in t["rows"])
+    assert all(r["surplus_bonus"] is None for r in t["rows"])  # no master imported: not 0
     assert t["totals"]["surplus_total"] == 0 and t["totals"]["surplus_count"] == 0
-    assert all(line[2] == "" for line in list(csv.reader(io.StringIO(a.get(f"/reports/{rid}/user-table.csv").text)))[1:])
+    assert all(line[2] == "" and line[12] == "" for line in list(csv.reader(io.StringIO(a.get(f"/reports/{rid}/user-table.csv").text)))[1:])
 
 
 def test_user_missing_from_the_pdf_is_not_in_pdf_and_explicit_zero_is_kept(a):
     rid, _ = a.run_week([("U1", -1000), ("U2", -500), ("U3", 100)], "w.pdf")
     assert confirm_cf(a, rid, build_surplus_pdf([("U1", 0), ("U2", 250)])).status_code == 201
     rows = by_name(table(a, rid))
-    assert (rows["U1"]["surplus_bonus"], rows["U1"]["surplus_status"]) == (0, "imported")
-    assert (rows["U2"]["surplus_bonus"], rows["U2"]["surplus_status"]) == (250, "imported")
-    assert (rows["U3"]["surplus_bonus"], rows["U3"]["surplus_status"]) == (None, "not_in_pdf")
+    assert (rows["U1"]["carry_forward_bonus"], rows["U1"]["carry_forward_status"]) == (0, "imported")
+    assert (rows["U2"]["carry_forward_bonus"], rows["U2"]["carry_forward_status"]) == (250, "imported")
+    assert (rows["U3"]["carry_forward_bonus"], rows["U3"]["carry_forward_status"]) == (None, "not_in_pdf")
 
 
 def test_transferred_bonus_is_only_what_the_admin_recorded(a):
@@ -170,7 +178,7 @@ def test_each_report_has_only_its_own_users_and_values(a):
     confirm_cf(a, r2, build_surplus_pdf([("U1", 999), ("U3", 333)]))
     t1, t2 = by_name(table(a, r1)), by_name(table(a, r2))
     assert set(t1) == {"U1", "U2"} and set(t2) == {"U1", "U3"}
-    assert (t1["U1"]["surplus_bonus"], t2["U1"]["surplus_bonus"]) == (111, 999)
+    assert (t1["U1"]["carry_forward_bonus"], t2["U1"]["carry_forward_bonus"]) == (111, 999)
     assert t1["U1"]["weekly_pl"] != t2["U1"]["weekly_pl"]
 
 
@@ -187,7 +195,7 @@ def test_the_300_plus_200_example_still_pays_300_and_the_table_shows_both(a):
     rid, res = a.run_week([("U1", -10000)], "w.pdf")
     assert res["U1"]["payable_bonus"] == 300
     confirm_cf(a, rid, build_surplus_pdf([("U1", 200)]))
-    assert by_name(table(a, rid))["U1"]["surplus_bonus"] == 200
+    assert by_name(table(a, rid))["U1"]["carry_forward_bonus"] == 200
     assert a.results(rid)["U1"]["payable_bonus"] == 300
 
 

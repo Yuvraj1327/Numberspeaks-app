@@ -3,6 +3,7 @@ import '../models/date_correction.dart';
 import '../models/bonus_result.dart';
 import '../models/carry_forward.dart';
 import '../models/report_summary.dart';
+import '../models/rm_surplus.dart';
 import '../models/user_table.dart';
 import '../models/upload_report_response.dart';
 import '../models/validation_summary.dart';
@@ -87,6 +88,71 @@ class ReportsApiService {
   /// DELETE /api/v1/reports/{id}/user-table/selection — Deselect all (this report only).
   Future<void> clearUserTableSelection(String reportId) =>
       _client.delete('/reports/$reportId/user-table/selection');
+
+  // --- RM Report: master SURPLUS, Default Bonus, Transferable Bonus PDF ---------------------------
+
+  /// GET /rm-surplus/master — the one-time import record, pending PDF rows and users that need review.
+  Future<MasterStatus> getMasterStatus() async => MasterStatus.fromJson(await _client.get('/rm-surplus/master'));
+
+  /// POST /rm-surplus/master/preview — reads the master SURPLUS PDF, saves nothing.
+  Future<MasterPreview> previewMaster({
+    required List<int> fileBytes,
+    required String fileName,
+    void Function(double progress)? onProgress,
+  }) async =>
+      MasterPreview.fromJson(await _client.uploadPdf('/rm-surplus/master/preview',
+          fileBytes: fileBytes, fileName: fileName, onProgress: onProgress));
+
+  /// POST /rm-surplus/master — confirms the one-time import of the previewed PDF.
+  Future<MasterImportInfo> importMaster({
+    required List<int> fileBytes,
+    required String fileName,
+    required String expectedFileHash,
+    required bool acknowledgeSkipped,
+    String? startsOn,
+    void Function(double progress)? onProgress,
+  }) async {
+    final json = await _client.uploadPdf(
+      '/rm-surplus/master',
+      fileBytes: fileBytes,
+      fileName: fileName,
+      fields: {
+        'expected_file_hash': expectedFileHash,
+        'acknowledge_skipped': acknowledgeSkipped ? 'true' : 'false',
+        if (startsOn != null) 'starts_on': startsOn,
+      },
+      onProgress: onProgress,
+    );
+    return MasterImportInfo.fromJson(json['imported'] as Map<String, dynamic>);
+  }
+
+  /// PUT /rm-surplus/master/users/{id} — the admin's explicit initial surplus for one user.
+  Future<void> setMasterEntry(String userId, double amount, {String? note}) =>
+      _client.put('/rm-surplus/master/users/$userId', body: {'amount': amount, if (note != null) 'note': note});
+
+  /// PUT /reports/{id}/rm-surplus/{user}/default-bonus — edits ONE user's Default Bonus for ONE week.
+  Future<LedgerRow> setDefaultBonus(String reportId, String userId, double value, {String? reason}) async =>
+      LedgerRow.fromJson(await _client.put('/reports/$reportId/rm-surplus/$userId/default-bonus',
+          body: {'default_bonus': value, if (reason != null && reason.isNotEmpty) 'reason': reason}));
+
+  /// GET /reports/{id}/transferable-bonus/preview — what the PDF would contain (writes nothing).
+  Future<TransferablePreview> getTransferablePreview(String reportId) async =>
+      TransferablePreview.fromJson(await _client.get('/reports/$reportId/transferable-bonus/preview'));
+
+  /// POST /reports/{id}/transferable-bonus/pdf — generates the PDF. Never marks anything as transferred.
+  Future<TransferablePdf> generateTransferablePdf(String reportId) async {
+    final res = await _client.postForBytes('/reports/$reportId/transferable-bonus/pdf');
+    final disposition = res.headers['content-disposition'] ?? '';
+    final name = RegExp(r'filename="([^"]+)"').firstMatch(disposition)?.group(1) ?? 'transferable-bonus.pdf';
+    return TransferablePdf(
+      bytes: res.bytes,
+      fileName: name,
+      exportNumber: int.tryParse(res.headers['x-export-number'] ?? '') ?? 1,
+      reissued: res.headers['x-export-reissued'] == 'true',
+      userCount: int.tryParse(res.headers['x-export-users'] ?? '') ?? 0,
+      total: double.tryParse(res.headers['x-export-total'] ?? '') ?? 0,
+    );
+  }
 
   /// POST /api/v1/reports/upload
   Future<UploadReportResponse> uploadReport({

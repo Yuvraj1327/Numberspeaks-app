@@ -123,3 +123,25 @@ to the review).  Error codes (X-Error-Code): period_exists, period_order_locked,
 first_report_choice_required, confirmation_required, preview_stale, recalculation_incomplete.
 The engine gained three optional, keyword-only hooks (dry_run, previous_provider, entries_override) used only by
 the preview; every existing call is unchanged.
+
+
+----------------------------------------------------------------------
+RM REPORT: MASTER SURPLUS, RUNNING SURPLUS LEDGER, DEFAULT BONUS, TRANSFERABLE BONUS PDF
+----------------------------------------------------------------------
+Run supabase/rm_surplus_schema.sql in the Supabase SQL editor (after smart_date_correction_schema.sql), BEFORE
+deploying the backend. Additive and safe to re-run: five new tables (rm_master_surplus_imports, rm_master_surplus_entries,
+rm_weekly_surplus, rm_audit_log, rm_transferable_exports), owner-isolated RLS policies, and triggers that make the
+master import record, the audit log and a generated export immutable. No existing table or column is touched.
+pip install -r requirements.txt again: reportlab is now needed at runtime (it renders the PDF).
+
+  * Master SURPLUS (imported ONCE per admin): POST /rm-surplus/master/preview, POST /rm-surplus/master, GET /rm-surplus/master,
+    PUT /rm-surplus/master/users/{user_id} (the admin's explicit initial surplus for a flagged user), PUT /rm-surplus/master/start.
+    A user with no initial surplus is flagged 'needs_master' - never read as 0.
+  * Running ledger (opening = previous closing; addition = MAX(default - actual, 0); closing = opening + addition):
+    GET /reports/{id}/rm-surplus, PUT /reports/{id}/rm-surplus/{user_id}/default-bonus. Actual Bonus = the existing T.B.
+    The ledger is derived from the calculated weeks and re-synced after a calculation, a date correction, a period
+    change and a delete. It is never added to or deducted from Final Payable.
+  * Transferable Bonus PDF: GET /reports/{id}/transferable-bonus/preview, POST /reports/{id}/transferable-bonus/pdf,
+    GET /reports/{id}/transferable-bonus/exports. Uses the existing saved checkboxes; never marks anything as transferred.
+  * GET /reports/{id}/user-table now fills Surplus (= Closing Surplus), Actual Bonus and Default Bonus; its CSV keeps the eight
+    RM REPORT columns first and appends the surplus breakdown. GET /export/rm-master-surplus.csv is new; the backup has the new tables.

@@ -16,6 +16,7 @@ class AppRoutes {
   static const String upload = '/upload';
   static const String carryForward = '/carry-forward';
   static const String userTable = '/user-table';
+  static const String masterSurplus = '/master-surplus';
   static const String review = '/review';
   static const String processing = '/processing';
   static const String results = '/results';

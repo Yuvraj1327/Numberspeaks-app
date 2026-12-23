@@ -98,6 +98,29 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "id", "report_id", "old_period_start", "old_period_end", "new_period_start", "new_period_end",
         "changed_at", "changed_timezone",
     ),
+    # RM Report: the master SURPLUS (import record + each user's initial surplus), the running surplus ledger
+    # (one snapshot per user per week), its append-only audit log and the Transferable Bonus PDF records.
+    # Parents first. None of it is part of any payable figure.
+    "rm_master_surplus_imports": (
+        "id", "status", "starts_on", "file_name", "file_hash", "content_hash", "file_path", "pages_processed",
+        "parsed_count", "matched_count", "unmatched_count", "skipped_count", "total_amount", "skipped_rows",
+        "submitted_at", "submitted_timezone", "created_at",
+    ),
+    "rm_master_surplus_entries": (
+        "id", "import_id", "user_id", "source_username", "normalized_username", "source_page", "status", "source",
+        "amount", "pdf_amount", "note", "created_at", "updated_at",
+    ),
+    "rm_weekly_surplus": (
+        "id", "report_id", "user_id", "period_start", "period_end", "opening_surplus", "opening_source",
+        "default_bonus", "default_bonus_edited", "actual_bonus", "surplus_addition", "closing_surplus", "status",
+        "flags", "submitted_at", "submitted_timezone", "updated_at",
+    ),
+    "rm_audit_log": ("id", "event", "report_id", "user_id", "details", "created_at", "created_timezone"),
+    "rm_transferable_exports": (
+        "id", "report_id", "export_number", "period_start", "period_end", "week_label", "file_name", "file_path",
+        "content_hash", "user_count", "total_amount", "lines", "regenerated_count", "generated_at",
+        "generated_timezone",
+    ),
 }
 SETTINGS_COLUMNS = ("personal_rate", "referral_rate", "whatsapp_template")
 MAX_RESTORE_ROWS = 200_000
@@ -235,6 +258,24 @@ def referrals_csv(db: Client, owner_id: str) -> str:
     )
 
 
+def rm_master_surplus_csv(db: Client, owner_id: str) -> str:
+    """The master SURPLUS as the app holds it: each user's initial surplus, and the PDF rows still waiting for a user."""
+    from app.services import rm_surplus_service
+
+    names = rm_surplus_service._names(db, owner_id)  # noqa: SLF001
+    rows = []
+    for e in sorted(rm_surplus_service._entry_rows(db, owner_id),  # noqa: SLF001
+                    key=lambda e: ((names.get(e.get("user_id")) or e.get("source_username") or "").casefold(), e["id"])):
+        rows.append(
+            [
+                e.get("user_id") or "", _text(names.get(e.get("user_id")) or e.get("source_username")), e["amount"],
+                e.get("source") or "", "" if e.get("pdf_amount") is None else e["pdf_amount"],
+                "matched" if e.get("user_id") else "pending_unmatched", _text(e.get("note")),
+            ]
+        )
+    return _csv(["user_id", "username", "initial_surplus", "source", "pdf_amount", "status", "note"], rows)
+
+
 def report_csv(db: Client, owner_id: str, report_id: str) -> str:
     from app.services.carry_forward_service import annotate_carry_forward
     from app.services.lr_service import annotate_lr
@@ -244,6 +285,9 @@ def report_csv(db: Client, owner_id: str, report_id: str) -> str:
     results = [to_bonus_result(raw) for raw in get_bonus_results_for_report(db, owner_id, report_id)]
     results = annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
     results = annotate_carry_forward(db, owner_id, report_id, results)
+    from app.services import rm_surplus_service
+
+    rm = rm_surplus_service.snapshots_by_user(db, owner_id, report_id)  # RM ledger: read-only, appended columns only
 
     def blank(value):
         return "" if value is None else value
@@ -269,6 +313,10 @@ def report_csv(db: Client, owner_id: str, report_id: str) -> str:
                 blank(r.carry_forward_bonus_amount), r.carry_forward_bonus_status,
                 blank(r.carry_forward_bonus_version), _text(r.carry_forward_bonus_source_file),
                 blank(r.carry_forward_bonus_submitted_at),
+                # appended: RM running surplus ledger (separate from every payable figure above)
+                blank((rm.get(r.user_id) or {}).get("opening_surplus")), blank((rm.get(r.user_id) or {}).get("default_bonus")),
+                blank((rm.get(r.user_id) or {}).get("actual_bonus")), blank((rm.get(r.user_id) or {}).get("surplus_addition")),
+                blank((rm.get(r.user_id) or {}).get("closing_surplus")), (rm.get(r.user_id) or {}).get("status", ""),
             ]
         )
     return _csv(
@@ -278,6 +326,8 @@ def report_csv(db: Client, owner_id: str, report_id: str) -> str:
          "personal_rate_used", "own_lb", "referral_rb", "total_rb", "total_bonus", "sheet_own_lb",
          "sheet_total_rb", "sheet_total_bonus", "previous_lr_bonus", "previous_lr_source", "lr_surplus",
          "actual_transferred", "flags", "carry_forward_bonus_amount", "carry_forward_bonus_status",
-         "carry_forward_bonus_version", "carry_forward_bonus_source_file", "carry_forward_bonus_submitted_at"],
+         "carry_forward_bonus_version", "carry_forward_bonus_source_file", "carry_forward_bonus_submitted_at",
+         "rm_opening_surplus", "rm_default_bonus", "rm_actual_bonus", "rm_surplus_addition", "rm_closing_surplus",
+         "rm_ledger_status"],
         rows,
     )

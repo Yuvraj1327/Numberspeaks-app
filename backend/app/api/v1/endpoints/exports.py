@@ -27,6 +27,11 @@ def export_referrals(current_user: CurrentUser = Depends(get_current_user), db: 
     return _csv_response(backup_service.referrals_csv(db, current_user.id), "referral-ledger.csv")
 
 
+@router.get("/export/rm-master-surplus.csv", summary="Master SURPLUS (each user's initial surplus) as CSV")
+def export_rm_master(current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
+    return _csv_response(backup_service.rm_master_surplus_csv(db, current_user.id), "rm-master-surplus.csv")
+
+
 @router.get("/reports/{report_id}/export.csv", summary="One week's results as CSV")
 def export_report(report_id: str, current_user: CurrentUser = Depends(get_current_user), db: Client = Depends(get_db)):
     get_report_or_404(db, current_user.id, report_id)

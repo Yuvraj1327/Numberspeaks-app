@@ -8,6 +8,7 @@ import '../models/carry_forward.dart';
 import '../models/calculation_preview.dart';
 import '../models/referral_entry.dart';
 import '../models/report_summary.dart';
+import '../models/rm_surplus.dart';
 import '../models/upload_report_response.dart';
 import '../models/user_table.dart';
 import '../models/user_profile.dart';
@@ -87,6 +88,54 @@ class ReportRepository extends ChangeNotifier {
       _reportsApi.setUserTableSelection(reportId, userIds, selected: selected);
 
   Future<void> clearUserTableSelection(String reportId) => _reportsApi.clearUserTableSelection(reportId);
+
+  // --- RM Report: master SURPLUS, Default Bonus, Transferable Bonus PDF -----------------------------
+  // All of it is separate from the bonus figures, so none of it bumps the structural revision (no other
+  // tab has anything to reload because of it).
+
+  Future<MasterStatus> getMasterStatus() => _reportsApi.getMasterStatus();
+
+  Future<MasterPreview> previewMaster({
+    required List<int> fileBytes,
+    required String fileName,
+    void Function(double progress)? onProgress,
+  }) =>
+      _reportsApi.previewMaster(fileBytes: fileBytes, fileName: fileName, onProgress: onProgress);
+
+  Future<MasterImportInfo> importMaster({
+    required List<int> fileBytes,
+    required String fileName,
+    required String expectedFileHash,
+    required bool acknowledgeSkipped,
+    String? startsOn,
+    void Function(double progress)? onProgress,
+  }) async {
+    final info = await _reportsApi.importMaster(
+      fileBytes: fileBytes,
+      fileName: fileName,
+      expectedFileHash: expectedFileHash,
+      acknowledgeSkipped: acknowledgeSkipped,
+      startsOn: startsOn,
+      onProgress: onProgress,
+    );
+    _changed(structural: false);
+    return info;
+  }
+
+  Future<void> setMasterEntry(String userId, double amount, {String? note}) async {
+    await _reportsApi.setMasterEntry(userId, amount, note: note);
+    _changed(structural: false);
+  }
+
+  Future<LedgerRow> setDefaultBonus(String reportId, String userId, double value, {String? reason}) async {
+    final row = await _reportsApi.setDefaultBonus(reportId, userId, value, reason: reason);
+    _changed(structural: false);
+    return row;
+  }
+
+  Future<TransferablePreview> getTransferablePreview(String reportId) => _reportsApi.getTransferablePreview(reportId);
+
+  Future<TransferablePdf> generateTransferablePdf(String reportId) => _reportsApi.generateTransferablePdf(reportId);
 
   /// Changes a report's week dates (ISO yyyy-MM-dd). Throws an [ApiException] carrying the backend's
   /// plain-language reason when the change is refused; nothing is changed in that case.

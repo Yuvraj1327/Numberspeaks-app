@@ -37,3 +37,29 @@ Future<void> downloadAndSave(
     messenger.showSnackBar(const SnackBar(content: Text('Could not save the file.')));
   }
 }
+
+/// Hands bytes the app already holds (a generated PDF) to the platform's "save file" dialog.
+/// Returns true when it was saved (on the web the browser downloads it). Shows the outcome in a SnackBar.
+Future<bool> saveBytesAs(
+  BuildContext context, {
+  required List<int> bytes,
+  required String fileName,
+  required String allowedExtension,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final saved = await FilePicker.platform.saveFile(
+      dialogTitle: 'Save $fileName',
+      fileName: fileName,
+      type: FileType.custom,
+      allowedExtensions: [allowedExtension],
+      bytes: Uint8List.fromList(bytes),
+    );
+    final ok = saved != null || kIsWeb;
+    messenger.showSnackBar(SnackBar(content: Text(ok ? '$fileName saved.' : 'Saving cancelled.')));
+    return ok;
+  } catch (_) {
+    messenger.showSnackBar(const SnackBar(content: Text('Could not save the file.')));
+    return false;
+  }
+}

@@ -4,6 +4,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.rm_surplus import RmSurplusChange
+
 
 class CorrectionBlocker(BaseModel):
     code: str
@@ -78,6 +80,11 @@ class CorrectionPreview(BaseModel):
     user_changes_total: int = 0
     user_changes_truncated: bool = False
     transferred_users_affected: int = 0
+    rm_surplus_changes: List[RmSurplusChange] = Field(
+        [], description="RM running surplus ledger: old vs new opening / addition / closing per user and week."
+    )
+    rm_surplus_changes_total: int = 0
+    rm_surplus_changes_truncated: bool = False
     preview_token: Optional[str] = Field(None, description="Send back with the confirmation.")
 
 

@@ -45,6 +45,15 @@ UNIQUES: Dict[str, List[Any]] = {
     "referrers": [(("owner_id", "user_id"), None)],
     "user_table_selections": [(("owner_id", "report_id", "user_id"), None)],
     "date_correction_adjustments": [(("correction_id", "report_id", "user_id"), None)],
+    # mirrors rm_master_one_per_owner, rm_master_entry_one_per_user / _per_name (partial), rm_weekly_one_per_week,
+    # rm_export_number_unique
+    "rm_master_surplus_imports": [(("owner_id",), None)],
+    "rm_master_surplus_entries": [
+        (("owner_id", "user_id"), lambda r: r.get("user_id") is not None),
+        (("owner_id", "normalized_username"), lambda r: r.get("user_id") is None and r.get("normalized_username") is not None),
+    ],
+    "rm_weekly_surplus": [(("owner_id", "report_id", "user_id"), None)],
+    "rm_transferable_exports": [(("owner_id", "report_id", "export_number"), None)],
     # mirrors cf_import_one_version, cf_import_one_active (partial) and cf_entry_one_per_import
     "carry_forward_imports": [(("report_id", "version"), None), (("report_id",), lambda r: r.get("status") == "active")],
     "carry_forward_entries": [(("import_id", "user_id"), None)],
@@ -73,6 +82,12 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
     "whatsapp_batches": {"skipped": [], "finished_at": None},
     "whatsapp_test_sends": {"provider_message_id": None, "error_message": None},
     "bonus_settings": {},
+    "rm_master_surplus_imports": {"status": "active", "starts_on": None, "file_path": None, "skipped_rows": []},
+    "rm_master_surplus_entries": {"import_id": None, "user_id": None, "pdf_amount": None, "note": None,
+                                  "source": "pdf", "status": "matched"},
+    "rm_weekly_surplus": {"default_bonus": 100, "default_bonus_edited": False, "flags": [], "status": "ok"},
+    "rm_audit_log": {"details": {}},
+    "rm_transferable_exports": {"regenerated_count": 0},
 }
 
 PK = {"bonus_settings": "owner_id"}

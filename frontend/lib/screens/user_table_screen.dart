@@ -5,20 +5,23 @@ import '../core/api_exception.dart';
 import '../core/app_theme.dart';
 import '../core/file_download.dart';
 import '../core/formatters.dart';
-import '../models/carry_forward.dart' show CarryForwardDisplay;
 import '../models/user_table.dart';
 import '../repositories/report_repository.dart';
-import '../widgets/carry_forward_widgets.dart';
+import '../routing/app_routes.dart';
+import '../widgets/carry_forward_widgets.dart' show kCarryForwardColor;
 import '../widgets/error_view.dart';
 import '../widgets/figures.dart';
 import '../widgets/loading_view.dart';
+import '../widgets/rm_surplus_widgets.dart';
 import '../widgets/ui_kit.dart';
 
 /// The users of ONE weekly report, laid out as in RM REPORT.pdf: Username, Client Activity, Surplus Bonus,
 /// Weekly P/L, Actual Bonus, Default Bonus, Checkbox, Transferred Bonus.
 ///
-/// Read-only. Values come from the report's own results, its linked SURPLUS PDF and the coins recorded as
-/// transferred; the columns the app has no definition for stay blank (with a note) instead of being guessed.
+/// Surplus is the Closing Surplus of the running surplus ledger (tap it for the opening / default / actual /
+/// addition breakdown); Actual Bonus is the week's existing bonus result and Default Bonus the week's snapshot,
+/// which the admin can edit per user. None of it is part of Final Payable. Client Activity has no definition in
+/// the app and stays blank (with a note) instead of being guessed.
 class UserTableScreen extends StatefulWidget {
   final String reportId;
 
@@ -148,6 +151,56 @@ class _UserTableScreenState extends State<UserTableScreen> {
     });
   }
 
+  /// Opens the Master SURPLUS screen (one-time import, users to resolve), then refreshes this table.
+  Future<void> _openMaster() async {
+    await Navigator.of(context).pushNamed(AppRoutes.masterSurplus);
+    if (mounted) _load();
+  }
+
+  Future<void> _editDefault(UserTableRow r) async {
+    final result = await showEditDefaultBonusDialog(context, r);
+    if (result == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ledger = await context
+          .read<ReportRepository>()
+          .setDefaultBonus(widget.reportId, r.userId, result.value, reason: result.reason);
+      if (!mounted) return;
+      setState(() {
+        final data = _data!;
+        final rows = [for (final x in data.rows) x.userId == r.userId ? x.withLedger(ledger) : x];
+        _view = _view!.reloaded(rows, _view!.selected);
+        _data = UserTableData(
+          reportId: data.reportId,
+          weekLabel: data.weekLabel,
+          periodStart: data.periodStart,
+          periodEnd: data.periodEnd,
+          fileName: data.fileName,
+          status: data.status,
+          carryForwardFileName: data.carryForwardFileName,
+          masterImported: data.masterImported,
+          ledgerReviewCount: data.ledgerReviewCount,
+          columns: data.columns,
+          rows: rows,
+          selectedUserIds: _view!.selected.toList(),
+        );
+      });
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Default Bonus of ${r.username} saved: ${Formatters.rupees(ledger.defaultBonus)}.')));
+    } on ApiException catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Could not save the Default Bonus: ${e.userMessage}')));
+    }
+  }
+
+  void _openBreakdown(UserTableRow r) => showSurplusBreakdown(
+        context,
+        r,
+        onEditDefault: r.hasSnapshot ? () => _editDefault(r) : null,
+      );
+
   Future<void> _export() {
     final d = _data!;
     final dates = d.periodStart != null && d.periodEnd != null
@@ -169,7 +222,17 @@ class _UserTableScreenState extends State<UserTableScreen> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
-      appBar: AppBar(title: const Text('User Table')),
+      appBar: AppBar(
+        title: const Text('User Table'),
+        actions: [
+          IconButton(
+            key: const Key('rm-master-appbar'),
+            tooltip: 'Master SURPLUS',
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            onPressed: _openMaster,
+          ),
+        ],
+      ),
       body: _loading
           ? const LoadingView(message: 'Loading users…')
           : _error != null || data == null
@@ -191,6 +254,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
         padding: EdgeInsets.all(wide ? AppSpacing.md : AppSpacing.sm + 4),
         children: [
           _header(data, wide: wide),
+          _masterBanner(data),
           const SizedBox(height: AppSpacing.sm + 2),
           _totals(view),
           const SizedBox(height: AppSpacing.sm + 2),
@@ -249,6 +313,23 @@ class _UserTableScreenState extends State<UserTableScreen> {
           ),
           const SizedBox(width: AppSpacing.sm),
           Tooltip(
+            message: 'Preview and download the Transferable Bonus PDF of the ticked users',
+            child: wide
+                ? FilledButton.tonalIcon(
+                    key: const Key('user-table-transferable'),
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
+                    onPressed: d.rows.isEmpty ? null : () => showTransferablePreview(context, widget.reportId),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                    label: const Text('Transferable'),
+                  )
+                : IconButton.filledTonal(
+                    key: const Key('user-table-transferable'),
+                    onPressed: d.rows.isEmpty ? null : () => showTransferablePreview(context, widget.reportId),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
+                  ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Tooltip(
             message: 'Exports the whole week (${d.rows.length} users) as CSV',
             child: OutlinedButton.icon(
               key: const Key('user-table-export'),
@@ -259,6 +340,28 @@ class _UserTableScreenState extends State<UserTableScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// The master SURPLUS is the starting point of every surplus; until it is imported (or for users it does
+  /// not list) the Surplus column stays blank rather than guessing.
+  Widget _masterBanner(UserTableData d) {
+    if (d.masterImported && d.ledgerReviewCount == 0) return const SizedBox.shrink();
+    final text = !d.masterImported
+        ? 'The master SURPLUS has not been imported yet, so Surplus is blank. It is imported once.'
+        : '${d.ledgerReviewCount} user(s) have no surplus value yet and need your review.';
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: AppCard(
+        key: const Key('rm-master-banner'),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        child: Row(children: [
+          const Icon(Icons.info_outline, size: 18, color: Colors.deepOrange),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.5))),
+          TextButton(key: const Key('rm-master-open'), onPressed: _openMaster, child: Text(d.masterImported ? 'Review' : 'Import')),
+        ]),
       ),
     );
   }
@@ -301,7 +404,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
             const SizedBox(height: 4),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               stat('Users', '${t.users}'),
-              stat('Surplus', t.surplusCount == 0 ? '—' : Formatters.rupees(t.surplus), color: kCarryForwardColor),
+              stat('Surplus', t.surplusCount == 0 ? '—' : Formatters.rupees(t.surplus), color: kSurplusColor),
               stat('Weekly P/L', t.weeklyPlCount == 0 ? '—' : Formatters.signed(t.weeklyPl),
                   color: t.weeklyPlCount == 0 ? null : Figure.signColor(t.weeklyPl)),
               stat('Transferred', t.transferredCount == 0 ? '—' : Formatters.points(t.transferred),
@@ -559,7 +662,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
   Widget _userCard(UserTableView view, UserTableRow r) {
     final isSelected = view.selected.contains(r.userId);
     final open = _expanded.contains(r.userId);
-    final surplus = CarryForwardDisplay.from(amount: r.surplusBonus, status: r.surplusStatus, money: Formatters.rupees);
+    final surplus = SurplusDisplay.from(amount: r.surplusBonus, status: r.surplusStatus, money: Formatters.rupees);
     const muted = TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600);
 
     Widget stat(String caption, Widget value) => Expanded(
@@ -623,12 +726,16 @@ class _UserTableScreenState extends State<UserTableScreen> {
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     stat(
                       'Surplus',
-                      Tooltip(
-                        message: surplus.note ?? 'Carry Forward Bonus (SURPLUS PDF)',
-                        child: Text(
-                          surplus.value,
-                          key: Key('surplus-${r.userId}'),
-                          style: TextStyle(fontWeight: FontWeight.w600, color: surplus.hasAmount ? kCarryForwardColor : AppTheme.textMuted),
+                      InkWell(
+                        key: Key('surplus-open-${r.userId}'),
+                        onTap: () => _openBreakdown(r),
+                        child: Tooltip(
+                          message: surplus.note ?? 'Closing Surplus',
+                          child: Text(
+                            surplus.value,
+                            key: Key('surplus-${r.userId}'),
+                            style: TextStyle(fontWeight: FontWeight.w600, color: surplus.hasAmount ? kSurplusColor : AppTheme.textMuted),
+                          ),
                         ),
                       ),
                     ),
@@ -676,6 +783,9 @@ class _UserTableScreenState extends State<UserTableScreen> {
     }
 
     const dash = Text('—', style: TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600));
+    Widget money(String key, double? v) => v == null
+        ? dash
+        : Text(Formatters.rupees(v), key: Key('$key-${r.userId}'), style: const TextStyle(fontWeight: FontWeight.w600));
     return Container(
       key: Key('details-${r.userId}'),
       margin: const EdgeInsets.only(left: AppSpacing.sm + 4, top: AppSpacing.sm),
@@ -683,8 +793,21 @@ class _UserTableScreenState extends State<UserTableScreen> {
       decoration: BoxDecoration(border: Border(top: BorderSide(color: AppTheme.navy.withValues(alpha: 0.08)))),
       child: Column(children: [
         line('client_activity', 'Client Activity', dash),
-        line('actual_bonus', 'Actual Bonus', dash),
-        line('default_bonus', 'Default Bonus', dash),
+        line('actual_bonus', 'Actual Bonus', money('actual', r.actualBonus)),
+        line('default_bonus', r.defaultBonusEdited ? 'Default Bonus (edited)' : 'Default Bonus', money('default', r.defaultBonus)),
+        line('opening', 'Opening Surplus', money('opening', r.openingSurplus)),
+        line('addition', 'Surplus Addition', money('addition', r.surplusAddition)),
+        line('closing', 'Closing Surplus', money('closing', r.closingSurplus)),
+        if (r.hasSnapshot)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: Key('edit-default-${r.userId}'),
+              onPressed: () => _editDefault(r),
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('Edit Default Bonus'),
+            ),
+          ),
       ]),
     );
   }
@@ -705,6 +828,10 @@ class _UserTableScreenState extends State<UserTableScreen> {
             key: const Key('user-table-count'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (n > 0 && view.totalsSelected.defaultBonusCount > 0)
+            Text('Default total ${Formatters.rupees(view.totalsSelected.defaultBonus)}',
+                key: const Key('selection-default-total'),
+                style: const TextStyle(fontSize: 11.5, color: kSurplusColor, fontWeight: FontWeight.w600)),
           if (_saving > 0 || n > 0)
             Row(mainAxisSize: MainAxisSize.min, key: const Key('selection-save-state'), children: [
               Icon(_saving > 0 ? Icons.sync : Icons.cloud_done_outlined, size: 14, color: AppTheme.textMuted),
@@ -750,7 +877,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
     140.0,
     130.0,
     120.0,
-    120.0,
+    140.0,
     90.0,
     150.0
   ];
@@ -884,7 +1011,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
       UserTableView view, UserTableRow r, int index, List<double> widths) {
     final isSelected = view.selected.contains(r.userId);
     const muted = TextStyle(color: AppTheme.textMuted);
-    final surplus = CarryForwardDisplay.from(
+    final surplus = SurplusDisplay.from(
         amount: r.surplusBonus,
         status: r.surplusStatus,
         money: Formatters.rupees);
@@ -939,16 +1066,18 @@ class _UserTableScreenState extends State<UserTableScreen> {
                   style: muted)), // Client Activity: not defined in the app
           cell(
             2,
-            Tooltip(
-              message: surplus.note ?? 'Carry Forward Bonus (SURPLUS PDF)',
-              child: Text(
-                surplus.value,
-                key: Key('surplus-${r.userId}'),
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: surplus.hasAmount
-                      ? kCarryForwardColor
-                      : AppTheme.textMuted,
+            InkWell(
+              key: Key('surplus-open-${r.userId}'),
+              onTap: () => _openBreakdown(r),
+              child: Tooltip(
+                message: surplus.note ?? 'Closing Surplus',
+                child: Text(
+                  surplus.value,
+                  key: Key('surplus-${r.userId}'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: surplus.hasAmount ? kSurplusColor : AppTheme.textMuted,
+                  ),
                 ),
               ),
             ),
@@ -962,12 +1091,32 @@ class _UserTableScreenState extends State<UserTableScreen> {
               right: true),
           cell(
               4,
-              const Text('—',
-                  style: muted)), // Actual Bonus: not defined in the app
+              r.actualBonus == null
+                  ? const Text('—', style: muted)
+                  : Text(Formatters.rupees(r.actualBonus!),
+                      key: Key('actual-${r.userId}'),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+              right: true),
           cell(
-              5,
-              const Text('—',
-                  style: muted)), // Default Bonus: not defined in the app
+            5,
+            r.defaultBonus == null
+                ? const Text('—', style: muted)
+                : InkWell(
+                    key: Key('edit-default-${r.userId}'),
+                    onTap: () => _editDefault(r),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: Text(Formatters.rupees(r.defaultBonus!),
+                          key: Key('default-${r.userId}'),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: r.defaultBonusEdited ? kSurplusColor : null))),
+                      const SizedBox(width: 4),
+                      Icon(Icons.edit_outlined, size: 14, color: AppTheme.textMuted.withValues(alpha: 0.8)),
+                    ]),
+                  ),
+            right: true,
+          ),
           cell(
             6,
             Checkbox(

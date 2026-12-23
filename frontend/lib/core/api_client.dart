@@ -231,6 +231,22 @@ class ApiClient {
     }
   }
 
+  /// POST that returns raw bytes plus the response headers (a generated PDF and its export details).
+  Future<({List<int> bytes, Map<String, String> headers})> postForBytes(String path) async {
+    try {
+      final response = await _dio.post<List<int>>(
+        path,
+        options: Options(responseType: ResponseType.bytes, receiveTimeout: AppConfig.apiUploadTimeout),
+      );
+      return (
+        bytes: response.data ?? const <int>[],
+        headers: {for (final e in response.headers.map.entries) e.key.toLowerCase(): e.value.join(',')},
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   /// GET that returns raw bytes (CSV / JSON backup downloads).
   Future<List<int>> getBytes(String path) async {
     try {

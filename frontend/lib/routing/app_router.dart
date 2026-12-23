@@ -4,6 +4,7 @@ import '../models/bonus_result.dart';
 import '../screens/carry_forward_upload_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/main_shell.dart';
+import '../screens/rm_master_surplus_screen.dart';
 import '../screens/rates_screen.dart';
 import '../screens/referral_hub_screen.dart';
 import '../screens/referrals_screen.dart';
@@ -48,6 +49,9 @@ class AppRouter {
           builder: (_) => UserTableScreen(reportId: settings.arguments as String),
           settings: settings,
         );
+
+      case AppRoutes.masterSurplus:
+        return MaterialPageRoute(builder: (_) => const RmMasterSurplusScreen(), settings: settings);
 
       case AppRoutes.review:
         final args = settings.arguments;

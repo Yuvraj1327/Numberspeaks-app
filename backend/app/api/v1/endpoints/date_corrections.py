@@ -15,7 +15,7 @@ from app.schemas.date_correction import (
     CorrectionRequest,
     CorrectionResult,
 )
-from app.services import date_correction_service
+from app.services import date_correction_service, rm_surplus_service
 
 router = APIRouter(prefix="/reports", tags=["Date correction"])
 
@@ -49,11 +49,16 @@ def apply_period_change(
 ) -> CorrectionResult:
     start, end = _parse_period(body.period_start, body.period_end)
     report = get_report_or_404(db, current_user.id, report_id)
-    return date_correction_service.apply_correction(
-        db, current_user.id, report, start, end,
-        confirm=body.confirm, preview_token=body.preview_token, first_report_mode=body.first_report_mode,
-        calculate_fn=_calculate,
-    )
+    try:
+        return date_correction_service.apply_correction(
+            db, current_user.id, report, start, end,
+            confirm=body.confirm, preview_token=body.preview_token, first_report_mode=body.first_report_mode,
+            calculate_fn=_calculate,
+        )
+    finally:
+        # Replays the surplus ledger over the recalculated weeks in their NEW order (also after a partial
+        # correction, so what is shown always matches the figures that were actually saved).
+        rm_surplus_service.safe_sync(db, current_user.id)
 
 
 @router.get(

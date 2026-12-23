@@ -29,7 +29,7 @@ from app.services.bonus_service import (
     run_bonus_calculation,
     split_players,
 )
-from app.services import referral_service
+from app.services import referral_service, rm_surplus_service
 from app.services.carry_forward_service import annotate_carry_forward
 from app.services.lr_service import annotate_lr
 from app.services.referral_service import annotate_results
@@ -63,7 +63,10 @@ def calculate_bonus_for_report(
     db: Client = Depends(get_db),
 ) -> BonusCalculationSummary:
     with report_busy_guard(report_id, "calculation"):
-        return _calculate(db, current_user.id, report_id, payload.first_report_mode if payload else None)
+        summary = _calculate(db, current_user.id, report_id, payload.first_report_mode if payload else None)
+    # The RM running surplus is derived from the result above (read-only); it can't change that result.
+    rm_surplus_service.safe_sync(db, current_user.id)
+    return summary
 
 
 @router.get(
