@@ -302,3 +302,38 @@ def test_execute_stops_when_the_data_changed_after_the_preview_or_a_week_is_ambi
     with pytest.raises(SystemExit) as stop:  # a week that matches no report is never guessed
         archive_reports.main(["preview", "--targets", "2020-01-06:2020-01-12"])
     assert "expected 1" in str(stop.value)
+
+
+# --- the guarded master import script ---------------------------------------------------------------------------------
+
+
+def test_the_master_import_script_checks_imports_once_verifies_and_leaves_bonus_and_legacy_data_alone(a, fake_db, monkeypatch, tmp_path):
+    import hashlib
+
+    from scripts import archive_reports, rm_import_master
+    from tests.test_carry_forward import build_surplus_pdf
+
+    monkeypatch.setattr(rm_import_master, "get_supabase", lambda: fake_db)
+    monkeypatch.setattr(rm_import_master, "BACKUPS", tmp_path)
+    monkeypatch.setattr(archive_reports, "BACKUPS", tmp_path)
+    ids = run(a)
+    pdf = tmp_path / "SURPLUS.pdf"
+    pdf.write_bytes(build_surplus_pdf([("U1", 549), ("U2", 100), ("U3", 0)]))
+    sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    legacy = snap(fake_db, ("carry_forward_imports", "carry_forward_entries"))
+    base = ["--pdf", str(pdf), "--starts-on", W[3].isoformat(), "--sha256", sha]
+
+    with pytest.raises(SystemExit) as stop:  # a different file than the verified one is never imported
+        rm_import_master.main(["--pdf", str(pdf), "--starts-on", W[3].isoformat(), "--sha256", "0" * 64])
+    assert "is not the verified" in str(stop.value)
+    assert rm_import_master.main(base) == 0  # no --confirm: checks only
+    assert a.get("/rm-surplus/master").json()["imported"] is False
+    assert rm_import_master.main([*base, "--confirm", "IMPORT-MASTER-ONCE"]) == 0
+    assert a.get("/rm-surplus/master").json()["entry_count"] == 3
+    assert ledger(a, ids[3])["U1"]["opening_surplus"] == 549 and ledger(a, ids[2])["U1"]["status"] == "before_start"
+    assert snap(fake_db, ("carry_forward_imports", "carry_forward_entries")) == legacy  # the legacy records were not touched
+    with pytest.raises(SystemExit) as stop:  # never twice
+        rm_import_master.main([*base, "--confirm", "IMPORT-MASTER-ONCE"])
+    assert "already imported" in str(stop.value)
+    assert len(fake_db.tables["rm_master_surplus_imports"]) == 1
+    assert "IMPORT master SURPLUS" in (tmp_path / "EXECUTION_LOG.md").read_text()

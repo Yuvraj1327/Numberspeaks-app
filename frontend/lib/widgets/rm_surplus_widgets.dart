@@ -15,8 +15,9 @@ import '../repositories/report_repository.dart';
 const Color kSurplusColor = Color(0xFF6A4FD1);
 
 String _flagText(String flag) => switch (flag) {
-      'negative_actual_floored' =>
-        'Actual Bonus is negative (a win). It is read as 0 for the surplus, so at most the Default Bonus is added.',
+      'negative_actual_as_bonus' =>
+        'Actual Bonus is negative: a bonus given to a winner. Its amount counts as the Actual Bonus for the surplus.',
+      'new_user_zero_opening' => 'New user (not in the master SURPLUS, first seen after it): opening surplus starts at 0.',
       'baseline_week' => 'First-report baseline week: no bonus was generated, so the full Default Bonus is added.',
       _ => flag,
     };

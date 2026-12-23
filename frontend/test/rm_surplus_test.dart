@@ -415,6 +415,23 @@ void main() {
       expect(find.textContaining('not added to, or deducted from'), findsOneWidget);
     });
 
+    testWidgets('the breakdown explains the client rules: a negative T.B counts as a bonus, a new user opens at 0', (tester) async {
+      // What the backend now sends for a winner who is also a new user (T.B -1986: Actual 1986, so nothing is added).
+      final row = ledgerRow('w', opening: 0, actual: -1986)
+        ..['surplus_addition'] = 0.0
+        ..['closing_surplus'] = 0.0
+        ..['surplus_bonus'] = 0.0
+        ..['ledger_flags'] = ['negative_actual_as_bonus', 'new_user_zero_opening'];
+      backend = _Backend([row]);
+      repo = _repoFor(backend);
+      await _pump(tester, repo, const UserTableScreen(reportId: 'r1'));
+      await tester.tap(find.byKey(const Key('surplus-open-w')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('a bonus given to a winner'), findsOneWidget);
+      expect(find.textContaining('opening surplus starts at 0'), findsOneWidget);
+      expect(find.textContaining('read as 0'), findsNothing); // the old wording is gone
+    });
+
     testWidgets('editing the Default Bonus saves one user + one week and updates the figures', (tester) async {
       await _pump(tester, repo, const UserTableScreen(reportId: 'r1'));
       await tester.tap(find.byKey(const Key('edit-default-a')));
