@@ -179,6 +179,40 @@ def set_archived(db: Client, owner_id: str, report: dict, reason: Optional[str])
     return res.data[0] if res.data else {**report, **values}
 
 
+def archive_report_audited(db: Client, owner_id: str, report: dict, reason: str) -> Tuple[dict, bool]:
+    """Archives a report and records who / when / why in the append-only audit log. Idempotent: an already
+    archived report is returned untouched (same archived_at, same reason) and writes NO new history entry.
+    Returns (report row, whether anything changed)."""
+    if is_archived(report):
+        return report, False
+    from app.services import rm_surplus_service  # local: it imports this module
+
+    row = set_archived(db, owner_id, report, reason)
+    rm_surplus_service.audit(
+        db, owner_id, "report_archived", report_id=report["id"],
+        details={"admin_id": owner_id, "reason": reason, "file_name": report.get("file_name"),
+                 "period_start": report.get("period_start"), "period_end": report.get("period_end"),
+                 "archived_at": row.get("archived_at")},
+    )
+    return {**report, **row}, True
+
+
+def unarchive_report_audited(db: Client, owner_id: str, report: dict) -> Tuple[dict, bool]:
+    """Restores an archived report (audited, idempotent: a report that is not archived changes nothing)."""
+    if not is_archived(report):
+        return report, False
+    from app.services import rm_surplus_service  # local: it imports this module
+
+    row = set_archived(db, owner_id, report, None)
+    rm_surplus_service.audit(
+        db, owner_id, "report_unarchived", report_id=report["id"],
+        details={"admin_id": owner_id, "file_name": report.get("file_name"), "period_start": report.get("period_start"),
+                 "period_end": report.get("period_end"), "was_archived_at": report.get("archived_at"),
+                 "previous_reason": report.get("archived_reason")},
+    )
+    return {**report, **row}, True
+
+
 def create_report(
     db: Client,
     owner_id: str,

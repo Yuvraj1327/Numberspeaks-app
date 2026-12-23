@@ -95,10 +95,18 @@ def test_worked_examples_of_the_brief():
     assert (zero.addition, zero.closing) == (100, 649)
 
 
-def test_a_negative_actual_bonus_is_read_as_zero_and_flagged():
-    won = calc.compute_week(0, 100, -300)
-    assert (won.addition, won.closing, won.actual_bonus) == (100, 100, -300)  # the raw T.B stays visible
-    assert calc.FLAG_NEGATIVE_FLOORED in won.flags
+def test_a_negative_tb_is_the_bonus_given_to_a_winner_so_its_amount_is_the_actual_bonus():
+    """Client rule: T.B -1986 means a bonus of 1986 is payable to the user. Actual = 1986, so with a Default of 100
+    nothing is added (it is NOT a loss that adds 2086)."""
+    won = calc.compute_week(0, 100, -1986)
+    assert (won.addition, won.closing) == (0, 0)
+    assert won.actual_bonus == -1986  # the raw T.B stays as it is, for display and audit
+    assert calc.FLAG_NEGATIVE_AS_BONUS in won.flags
+    small = calc.compute_week(549, 100, -30)  # a small win: the 30 bonus still leaves a 70 shortfall
+    assert (small.addition, small.closing, small.actual_bonus) == (70, 619, -30)
+    assert calc.compute_week(549, 100, 30).addition == small.addition  # -30 and +30 are the same Actual Bonus
+    assert calc.FLAG_NEGATIVE_AS_BONUS not in calc.compute_week(549, 100, 30).flags
+    assert calc.compute_week(549, 100, -100).addition == 0  # exactly the default: nothing added
 
 
 def test_money_is_exact_decimal_half_up():
@@ -249,11 +257,13 @@ def test_actual_bonus_is_the_total_bonus_and_never_includes_the_previous_win_los
     assert ledger(a, r1)["CARRY"]["actual_bonus"] == a.results(r1)["CARRY"]["total_bonus"]
 
 
-def test_a_winning_user_has_a_negative_bonus_that_adds_at_most_the_default(a):
+def test_a_winning_user_has_a_negative_bonus_that_counts_as_the_actual_bonus(a):
     rid = weekly(a, [("WINNER", 10000)], wk(W[0]))
     master_import(a, [("WINNER", 0)])
     row = ledger(a, rid)["WINNER"]
-    assert row["actual_bonus"] == -300 and row["surplus_addition"] == 100 and "negative_actual_floored" in row["flags"]
+    # the stored T.B is -300 (a bonus payable to the winner): it is shown as it is, and 300 is the Actual Bonus
+    assert row["actual_bonus"] == -300 and row["surplus_addition"] == 0 and row["closing_surplus"] == 0
+    assert "negative_actual_as_bonus" in row["flags"]
 
 
 def test_consecutive_weeks_chain_opening_to_previous_closing(a):
@@ -671,7 +681,7 @@ def test_a_correction_keeps_an_edited_default_bonus_and_the_bonus_figures_follow
     row = ledger(a, r3)["U1"]
     assert row["default_bonus"] == 400 and row["default_bonus_edited"] is True
     assert row["actual_bonus"] == a.results(r3)["U1"]["total_bonus"]
-    assert row["surplus_addition"] == max(400 - max(row["actual_bonus"], 0), 0)
+    assert row["surplus_addition"] == max(400 - abs(row["actual_bonus"]), 0)
     consistent(a, [r1, r3, r2])
 
 
@@ -794,7 +804,7 @@ def test_real_master_surplus_with_the_real_rm_users(a, fake_db):
     assert [p["username"] for p in a.get("/rm-surplus/master").json()["pending_unmatched"]] == ["04PRASHANTHR999"]
     for name, row in l1.items():
         assert l2[name]["opening_surplus"] == row["closing_surplus"]
-        assert row["closing_surplus"] == row["opening_surplus"] + max(100 - max(row["actual_bonus"], 0), 0)
+        assert row["closing_surplus"] == row["opening_surplus"] + max(100 - abs(row["actual_bonus"]), 0)
     assert a.post_raw("/rm-surplus/master", files={"file": ("SURPLUS.pdf", pdf, "application/pdf")}, data={"acknowledge_skipped": "true"}).status_code == 409
     assert os.path.exists(RM_PDF)
 
@@ -1008,3 +1018,70 @@ def test_the_bundled_fonts_ship_with_their_licence():
     for name in ("Roboto-Regular.ttf", "Roboto-Bold.ttf", "Roboto_LICENSE.txt"):
         assert (pdf_fonts.FONT_DIR / name).is_file(), name
     assert "Apache License" in (pdf_fonts.FONT_DIR / "Roboto_LICENSE.txt").read_text()
+
+
+# --- client-confirmed rules: new users open at 0, usernames match exactly ------------------------------------------------
+
+
+def start_scenario(a, with_master_rows):
+    """OLD and SIM1 appear before the start (week 1), the master lists them; NEWBIE and SIM1X first appear at the start."""
+    r1 = weekly(a, [("OLD", -2000), ("OLDGAP", -2000), ("SIM1", -2000)], wk(W[0]))
+    r2 = weekly(a, [("OLD", -4000), ("OLDGAP", -4000), ("SIM1", -4000), ("NEWBIE", -2000), ("SIM1X", -2000)], wk(W[1]))
+    r3 = weekly(a, [("OLD", -6000), ("OLDGAP", -6000), ("SIM1", -6000), ("NEWBIE", -4000), ("SIM1X", -5000)], wk(W[2]))
+    assert master_import(a, with_master_rows, starts_on=W[1].isoformat()).status_code == 201
+    return r1, r2, r3
+
+
+def test_a_user_first_seen_after_the_master_opens_at_zero_and_is_flagged_but_an_old_user_missing_from_it_is_not_guessed(a):
+    r1, r2, r3 = start_scenario(a, [("OLD", 549), ("SIM1", 300)])
+    week = ledger(a, r2)
+    new = week["NEWBIE"]
+    assert (new["status"], new["opening_surplus"], new["opening_source"]) == ("ok", 0, "master")
+    assert "new_user_zero_opening" in new["flags"]
+    assert new["closing_surplus"] == new["surplus_addition"]  # 0 + this week's addition
+    gap = week["OLDGAP"]  # seen in week 1 (before the start) but not in the master: a real gap, never guessed as 0
+    assert (gap["status"], gap["opening_surplus"], gap["closing_surplus"]) == ("needs_master", None, None)
+    assert [u["username"] for u in a.get("/rm-surplus/master").json()["unresolved"]] == ["OLDGAP"]
+    # the listed users still open at their master amount, and week 3 chains from week 2 for everybody with a figure
+    assert (week["OLD"]["opening_surplus"], week["SIM1"]["opening_surplus"]) == (549, 300)
+    for name, row in ledger(a, r3).items():
+        prior = week[name]["closing_surplus"]
+        assert (prior is None and row["status"] == "blocked") or row["opening_surplus"] == prior, name
+    assert "new_user_zero_opening" not in ledger(a, r3)["NEWBIE"]["flags"]  # only the opening week is a new-user week
+
+
+def test_a_new_user_rule_needs_a_start_date_so_without_one_a_missing_user_still_needs_a_master_value(a):
+    weekly(a, [("OLD", -2000)], wk(W[0]))
+    r2 = weekly(a, [("OLD", -4000), ("LATE", -2000)], wk(W[1]))
+    assert master_import(a, [("OLD", 549)]).status_code == 201  # no starts_on
+    assert ledger(a, r2)["LATE"]["status"] == "needs_master"
+
+
+def test_similar_usernames_are_separate_users_and_are_matched_exactly(a):
+    r1, r2, _ = start_scenario(a, [("OLD", 549), ("SIM1", 300)])
+    week = ledger(a, r2)
+    assert week["SIM1"]["opening_surplus"] == 300  # the master row for SIM1 belongs to SIM1 only
+    assert week["SIM1X"]["opening_surplus"] == 0 and "new_user_zero_opening" in week["SIM1X"]["flags"]
+    assert week["SIM1X"]["user_id"] != week["SIM1"]["user_id"]
+    from app.services.surplus_extractor import normalize_username as norm
+
+    assert norm(" sim1 ") == norm("SIM1") != norm("SIM1X")  # only case and whitespace are ignored, nothing is merged
+    assert norm("938MARUTHI") != norm("938MARUTHI4777") and norm("07AKARSHAM") != norm("AKARSHAM732")
+
+
+def test_a_new_user_master_value_set_later_replaces_the_zero_and_stays_audited(a, fake_db):
+    r1, r2, r3 = start_scenario(a, [("OLD", 549), ("SIM1", 300)])
+    new_id = uid(a, r2, "NEWBIE")
+    assert a.put(f"/rm-surplus/master/users/{new_id}", json={"amount": 250, "reason": "Client gave an opening amount"}).status_code == 200
+    row = ledger(a, r2)["NEWBIE"]
+    assert row["opening_surplus"] == 250 and "new_user_zero_opening" not in row["flags"]
+    assert ledger(a, r3)["NEWBIE"]["opening_surplus"] == row["closing_surplus"]
+
+
+def test_the_new_rules_never_touch_a_bonus_figure_or_final_payable(a, b):
+    weeks = [[("OLD", -2000), ("WIN", 8000)], [("OLD", -4000), ("WIN", 9000), ("NEW", -2000)]]
+    ids_a = [weekly(a, w, wk(W[i])) for i, w in enumerate(weeks)]
+    ids_b = [weekly(b, w, wk(W[i])) for i, w in enumerate(weeks)]
+    assert master_import(a, [("OLD", 549), ("WIN", 0)], starts_on=W[1].isoformat()).status_code == 201
+    assert ledger(a, ids_a[1])["WIN"]["actual_bonus"] < 0 and "negative_actual_as_bonus" in ledger(a, ids_a[1])["WIN"]["flags"]
+    assert [figures(a, r) for r in ids_a] == [figures(b, r) for r in ids_b]

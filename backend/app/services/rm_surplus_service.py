@@ -71,6 +71,7 @@ from app.services.rm_surplus_calculator import (
     DEFAULT_BONUS,
     MIN_DEFAULT_BONUS,
     FLAG_BASELINE_WEEK,
+    FLAG_NEW_USER_ZERO_OPENING,
     compute_week,
     dec,
     money,
@@ -500,7 +501,16 @@ def compute_chain(
 
     `chain`: (report, rows) in chronological order; each row has user_id, total_bonus (None = unknown) and
     calc_basis. `master`: user_id -> initial surplus. `defaults`: (report_id, user_id) -> a stored Default Bonus.
-    Pure: no I/O, so the same function drives the real sync and the Smart Date Correction preview."""
+    Pure: no I/O, so the same function drives the real sync and the Smart Date Correction preview.
+
+    New users (client rule): when the ledger has a start date, the master covers the weeks BEFORE it. A user the
+    master does not list who has no calculated week before that date either was registered after the master was
+    made, has won nothing yet, and so opens at 0 (flagged `new_user_zero_opening`). A user who DID appear before the
+    start date but is missing from the master is a real gap: still needs_master, never guessed. Usernames are matched
+    exactly (see normalize_username) - similar names are different users."""
+    seen_before_start = {
+        row["user_id"] for report, rows in chain if starts_on and week_start_of(report) < starts_on for row in rows
+    }
     last: Dict[str, Optional[Decimal]] = {}
     out: Dict[Tuple[str, str], Line] = {}
     for report, rows in chain:
@@ -521,6 +531,9 @@ def compute_chain(
                 line.opening, line.opening_source = last[uid], "previous_week"
             else:
                 line.opening, line.opening_source = master.get(uid), "master"
+                if line.opening is None and starts_on and uid not in seen_before_start:
+                    line.opening = Decimal("0.00")
+                    line.flags.append(FLAG_NEW_USER_ZERO_OPENING)
             actual = _opt_dec(row.get("total_bonus"))
             line.actual = None if actual is None else money(actual)
             if row.get("calc_basis") == "baseline":

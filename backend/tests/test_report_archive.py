@@ -66,6 +66,30 @@ def test_archiving_hides_a_report_from_the_list_and_restoring_shows_it_again(a, 
     assert "report_archived" in events and "report_unarchived" in events
 
 
+def test_archiving_and_restoring_are_idempotent_and_audited_with_admin_time_and_reason(a, fake_db):
+    rid = run(a, 1)[0]
+
+    def events(kind):
+        return [e for e in fake_db.tables["rm_audit_log"] if e["event"] == kind and e["report_id"] == rid]
+
+    first = a.post(f"/reports/{rid}/archive", json={"reason": "Client asked to hide it"}).json()
+    again = a.post(f"/reports/{rid}/archive", json={"reason": "A different reason, ignored"}).json()
+    assert again["archived_at"] == first["archived_at"] and again["archive_reason"] == "Client asked to hide it"
+    assert len(events("report_archived")) == 1  # the repeat wrote no second history entry
+    entry = events("report_archived")[0]
+    assert entry["owner_id"] == a.user_id and entry["created_at"] and entry["created_timezone"] == "Asia/Kolkata"
+    assert entry["details"]["admin_id"] == a.user_id and entry["details"]["reason"] == "Client asked to hide it"
+    assert entry["details"]["period_start"] == wk(W[0])["period_start"]
+
+    assert a.post(f"/reports/{rid}/unarchive").status_code == 200
+    assert a.post(f"/reports/{rid}/unarchive").status_code == 200  # restoring a visible report changes nothing
+    assert len(events("report_unarchived")) == 1
+    assert events("report_unarchived")[0]["details"]["previous_reason"] == "Client asked to hide it"
+    # archive again after a restore is a new, separately audited decision
+    a.post(f"/reports/{rid}/archive", json={"reason": "Hidden again"})
+    assert len(events("report_archived")) == 2
+
+
 def test_a_reason_is_required_and_other_admins_cannot_archive(a, b):
     rid = run(a, 1)[0]
     assert a.post(f"/reports/{rid}/archive", json={}).status_code == 422
@@ -122,7 +146,7 @@ def test_the_ledger_starts_at_the_chosen_week_with_the_master_as_its_opening(a, 
     assert {n: r["opening_surplus"] for n, r in first.items()} == {"U1": 549, "U2": 100, "U3": 0}
     assert {r["opening_source"] for r in first.values()} == {"master"}
     for name, row in first.items():  # Closing = Opening + MAX(Default - Actual, 0), the unchanged formula
-        assert row["closing_surplus"] == row["opening_surplus"] + max(row["default_bonus"] - max(row["actual_bonus"], 0), 0)
+        assert row["closing_surplus"] == row["opening_surplus"] + max(row["default_bonus"] - abs(row["actual_bonus"]), 0)
     for prev, cur in zip(ids_a[3:], ids_a[4:]):  # every later week opens at the previous closing
         for name, row in ledger(a, cur).items():
             assert row["opening_surplus"] == ledger(a, prev)[name]["closing_surplus"] and row["opening_source"] == "previous_week"
@@ -201,3 +225,80 @@ def test_the_start_preview_script_shows_the_chain_and_writes_nothing(a, fake_db,
     assert "opening from {'master': 3}" in out and "Nothing was written." in out
     assert {t: [dict(r) for r in rows] for t, rows in fake_db.tables.items()} == every_table  # not one row changed
     assert ledger(a, ids[3])["U1"]["status"] in ("needs_master", "blocked")  # and the real ledger is still waiting for the import
+
+
+# --- the production archive script: preview / execute / verify -------------------------------------------------------------
+
+
+@pytest.fixture()
+def archive_cli(a, fake_db, monkeypatch, tmp_path):
+    from scripts import archive_reports
+
+    monkeypatch.setattr(archive_reports, "get_supabase", lambda: fake_db)
+    monkeypatch.setattr(archive_reports, "BACKUPS", tmp_path)
+    monkeypatch.setattr(archive_reports, "DEFAULT_TARGETS", f"{wk(W[0])['period_start']}:{wk(W[0])['period_end']},"
+                                                           f"{wk(W[1])['period_start']}:{wk(W[1])['period_end']}")
+
+    def call(*argv):
+        return archive_reports.main(["--targets", archive_reports.DEFAULT_TARGETS, *argv])
+
+    return call, tmp_path
+
+
+def test_the_archive_preview_is_read_only_and_names_the_reports_by_week(a, fake_db, archive_cli, capsys):
+    call, tmp = archive_cli
+    ids = run(a)
+    def content():  # the fake creates an empty table on first read; only rows count
+        return {t: [dict(r) for r in rows] for t, rows in fake_db.tables.items() if rows}
+
+    every = content()
+    assert call("preview") == 0
+    out = capsys.readouterr().out
+    assert content() == every  # not one row written
+    assert f"{ids[0]}" in out and f"{ids[1]}" in out and out.count("[ARCHIVE]") == 2 and out.count("[keep   ]") == 4
+    assert "points at" in out  # the previous_report_id dependencies are listed
+    assert "shows 6 now -> 4 after" in out
+    assert len(list(tmp.glob("archive_baseline_*.json"))) == 1
+
+
+def test_execute_archives_only_the_two_weeks_and_every_other_record_is_byte_identical(a, fake_db, archive_cli, capsys):
+    call, tmp = archive_cli
+    ids = run(a)
+    assert master_import(a, [("U1", 549), ("U2", 100), ("U3", 0)], starts_on=W[3].isoformat()).status_code == 201
+    before_payables = payables(a, ids)
+    call("preview")
+    baseline = next(tmp.glob("archive_baseline_*.json"))
+    with pytest.raises(SystemExit):  # no confirmation string: refuses
+        call("execute", "--baseline", str(baseline), "--reason", "Client request")
+    assert not any(r.get("archived_at") for r in fake_db.tables["reports"])
+    assert call("execute", "--baseline", str(baseline), "--confirm", "ARCHIVE-2-REPORTS", "--reason", "Client request") == 0
+    out = capsys.readouterr().out
+    assert "ALL CHECKS PASSED" in out and "FAIL" not in out
+    archived = {r["id"] for r in fake_db.tables["reports"] if r.get("archived_at")}
+    assert archived == {ids[0], ids[1]}
+    assert set(listed(a)) == set(ids[2:]) and set(listed(a, include_archived="true")) == set(ids)
+    assert payables(a, ids) == before_payables  # PDF 15, 17 and later keep their calculations
+    assert call("verify", "--baseline", str(baseline)) == 0  # verifying again changes nothing
+    events = [e for e in fake_db.tables["rm_audit_log"] if e["event"] == "report_archived"]
+    assert len(events) == 2 and {e["report_id"] for e in events} == {ids[0], ids[1]}
+    # running execute a second time: idempotent, no new history entries
+    assert call("execute", "--baseline", str(baseline), "--confirm", "ARCHIVE-2-REPORTS", "--reason", "Client request") == 0
+    assert len([e for e in fake_db.tables["rm_audit_log"] if e["event"] == "report_archived"]) == 2
+    assert a.post(f"/reports/{ids[0]}/unarchive").status_code == 200  # and both can still be restored
+
+
+def test_execute_stops_when_the_data_changed_after_the_preview_or_a_week_is_ambiguous(a, fake_db, archive_cli):
+    call, tmp = archive_cli
+    ids = run(a)
+    call("preview")
+    baseline = next(tmp.glob("archive_baseline_*.json"))
+    fake_db.tables["bonus_results"][0]["payable_bonus"] = 12345  # something moved since the preview
+    with pytest.raises(SystemExit) as stop:
+        call("execute", "--baseline", str(baseline), "--confirm", "ARCHIVE-2-REPORTS", "--reason", "Client request")
+    assert "data changed since the preview" in str(stop.value)
+    assert not any(r.get("archived_at") for r in fake_db.tables["reports"])
+    from scripts import archive_reports
+
+    with pytest.raises(SystemExit) as stop:  # a week that matches no report is never guessed
+        archive_reports.main(["preview", "--targets", "2020-01-06:2020-01-12"])
+    assert "expected 1" in str(stop.value)

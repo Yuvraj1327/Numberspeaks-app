@@ -31,3 +31,6 @@ htmlcov/
 
 # Logs
 *.log
+
+# Local backups / baselines (real business data)
+backups/

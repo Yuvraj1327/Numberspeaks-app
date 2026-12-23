@@ -46,7 +46,8 @@ from app.services.reports_service import (
     get_bonus_results_for_report,
     list_reports,
     save_extracted_records,
-    set_archived,
+    archive_report_audited,
+    unarchive_report_audited,
     to_bonus_result,
     to_report_summary,
     update_report_file_path,
@@ -101,10 +102,8 @@ def archive_one_report(
 ) -> ReportSummary:
     with report_busy_guard(report_id, "archiving"):
         report = get_report_or_404(db, current_user.id, report_id)
-        row = set_archived(db, current_user.id, report, body.reason)
-        rm_surplus_service.audit(db, current_user.id, "report_archived", report_id=report_id,
-                                 details={"reason": body.reason, "file_name": report.get("file_name")})
-    return to_report_summary({**report, **row})
+        row, _changed = archive_report_audited(db, current_user.id, report, body.reason)  # idempotent
+    return to_report_summary(row)
 
 
 @router.post(
@@ -119,10 +118,8 @@ def unarchive_one_report(
 ) -> ReportSummary:
     with report_busy_guard(report_id, "restoring"):
         report = get_report_or_404(db, current_user.id, report_id)
-        row = set_archived(db, current_user.id, report, None)
-        rm_surplus_service.audit(db, current_user.id, "report_unarchived", report_id=report_id,
-                                 details={"file_name": report.get("file_name")})
-    return to_report_summary({**report, **row})
+        row, _changed = unarchive_report_audited(db, current_user.id, report)  # idempotent
+    return to_report_summary(row)
 
 
 @router.get("/{report_id}", response_model=ReportSummary, summary="Get one report")
