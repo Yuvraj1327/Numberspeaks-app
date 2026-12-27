@@ -110,6 +110,8 @@ COLUMNS: Dict[str, Tuple[str, ...]] = {
         "id", "import_id", "user_id", "source_username", "normalized_username", "source_page", "status", "source",
         "amount", "pdf_amount", "note", "created_at", "updated_at",
     ),
+    "rm_exemptions": ("id", "user_id", "exemption_type", "reason", "bonus_exempt_since", "created_at", "updated_at"),
+    "rm_week_defaults": ("id", "report_id", "default_bonus", "created_at"),
     "rm_weekly_surplus": (
         "id", "report_id", "user_id", "period_start", "period_end", "opening_surplus", "opening_source",
         "default_bonus", "default_bonus_edited", "actual_bonus", "surplus_addition", "closing_surplus", "status",
@@ -141,7 +143,7 @@ def build_backup(db: Client, owner_id: str) -> dict:
         "version": BACKUP_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "tables": data,
-        "settings": {c: settings[0].get(c) for c in SETTINGS_COLUMNS} if settings else None,
+        "settings": {c: settings[0].get(c) for c in (*SETTINGS_COLUMNS, "rm_default_bonus", "rm_approval_starts_on")} if settings else None,
     }
 
 
@@ -205,6 +207,16 @@ def restore_backup(db: Client, owner_id: str, backup: dict) -> Dict[str, int]:
         item["owner_id"] = owner_id
         db.table("bonus_settings").upsert(item, on_conflict="owner_id").execute()
         restored["settings"] = 1
+        # The Global Default Bonus goes through its own service: validated, audited, existing weeks pinned.
+        default = settings.get("rm_default_bonus")
+        if isinstance(default, (int, float)) and 100 <= default <= 10_000_000:
+            from app.services import rm_surplus_service
+
+            rm_surplus_service.set_global_default(db, owner_id, default, "restored from backup")
+        if settings.get("rm_approval_starts_on"):
+            from app.services import rm_surplus_service
+
+            rm_surplus_service.set_approval_rule(db, owner_id, settings["rm_approval_starts_on"])
     return restored
 
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/bonus_result.dart';
 import '../screens/carry_forward_upload_screen.dart';
+import '../screens/exempted_ids_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/main_shell.dart';
 import '../screens/rm_master_surplus_screen.dart';
@@ -97,6 +98,9 @@ class AppRouter {
 
       case AppRoutes.rates:
         return MaterialPageRoute(builder: (_) => const RatesScreen(), settings: settings);
+
+      case AppRoutes.exemptedIds:
+        return MaterialPageRoute(builder: (_) => const ExemptedIdsScreen(), settings: settings);
 
       case AppRoutes.terms:
         return MaterialPageRoute(builder: (_) => const TermsScreen(), settings: settings);

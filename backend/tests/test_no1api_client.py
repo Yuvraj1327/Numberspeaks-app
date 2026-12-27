@@ -143,3 +143,31 @@ def test_diagnostic_log_has_status_and_queue_id_but_no_secrets(monkeypatch, capl
     assert "http=200" in text and "message_status=queued" in text and "queue_id=q-123" in text
     for secret in ("secret-token", "919876543210", "private message text", "Bearer"):
         assert secret not in text
+
+
+def test_a_document_is_uploaded_then_sent_by_id_and_an_upload_failure_sends_nothing(monkeypatch):
+    """The Cloud API shape for a PDF. Not verified against No1API itself (see send_document)."""
+    from app.core.config import get_settings
+
+    s = get_settings()
+    for name, value in [("NO1API_BASE_URL", "https://x.test/api/meta"), ("NO1API_API_KEY", "k"),
+                        ("NO1API_PHONE_NUMBER_ID", "77"), ("NO1API_API_VERSION", "v19.0")]:
+        monkeypatch.setattr(s, name, value)
+    calls, upload = [], {"status": 200, "body": {"id": "media-1"}}
+
+    def post(url, **kw):
+        calls.append((url, kw))
+        if url.endswith("/media"):
+            return httpx.Response(upload["status"], json=upload["body"])
+        return httpx.Response(200, json={"message": {"queue_id": "q1", "message_status": "queued"}})
+
+    monkeypatch.setattr(c.httpx, "post", post)
+    out = c.send_document("919000000001", b"%PDF-1.4", "r.pdf", "hello")
+    assert out.status == "queued" and calls[0][0].endswith("/v19.0/77/media")
+    assert calls[1][1]["json"]["document"] == {"id": "media-1", "filename": "r.pdf", "caption": "hello"}
+
+    calls.clear()
+    upload.update(status=404, body={})
+    with pytest.raises(c.ProviderSendError, match="nothing was sent"):
+        c.send_document("919000000001", b"%PDF-1.4", "r.pdf", "hello")
+    assert len(calls) == 1

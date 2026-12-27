@@ -473,7 +473,6 @@ void main() {
       await tester.tap(find.byKey(const Key('user-table-transferable')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('transferable-dialog')), findsOneWidget);
       expect(find.byKey(const Key('transferable-lines')), findsOneWidget);
       expect(find.text('A'), findsWidgets);
       expect(find.text('C'), findsWidgets);

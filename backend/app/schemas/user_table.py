@@ -72,6 +72,7 @@ class UserTable(BaseModel):
     status: str
     carry_forward_file_name: Optional[str] = None
     master_imported: bool = Field(False, description="The master SURPLUS PDF has been imported.")
+    approval_rule_applies: bool = Field(False, description="This week's surplus counts approved bonuses only.")
     ledger_review_count: int = Field(0, description="Users of this week the ledger cannot compute: admin review.")
     columns: List[UserTableColumn]
     rows: List[UserTableRow]

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/customer_report.dart';
 import '../models/date_correction.dart';
+import '../models/rm_exemption.dart';
 import '../models/bonus_calculation_summary.dart';
 import '../models/bonus_result.dart';
 import '../models/bonus_settings.dart';
@@ -139,6 +141,44 @@ class ReportRepository extends ChangeNotifier {
   Future<void> setMasterEntry(String userId, double amount, {required String reason}) async {
     await _reportsApi.setMasterEntry(userId, amount, reason: reason);
     _changed(structural: false);
+  }
+
+  Future<String?> getApprovalRule() => _reportsApi.getApprovalRule();
+
+  Future<List<ApprovalWeekPreview>> previewApprovalRule(String startsOn) => _reportsApi.previewApprovalRule(startsOn);
+
+  Future<String?> setApprovalRule(String? startsOn) async {
+    final saved = await _reportsApi.setApprovalRule(startsOn);
+    _changed(structural: false);
+    return saved;
+  }
+
+  Future<List<Exemption>> getExemptions() => _reportsApi.getExemptions();
+
+  Future<List<ExemptionEvent>> getExemptionHistory() => _reportsApi.getExemptionHistory();
+
+  Future<void> addExemption(String username, ExemptionType type, {String? reason}) async {
+    await _reportsApi.addExemption(username, type, reason: reason);
+    _changed(structural: false);
+  }
+
+  Future<void> changeExemption(String userId, ExemptionType type, {String? reason}) async {
+    await _reportsApi.changeExemption(userId, type, reason: reason);
+    _changed(structural: false);
+  }
+
+  Future<void> removeExemption(String userId, {String? reason}) async {
+    await _reportsApi.removeExemption(userId, reason: reason);
+    _changed(structural: false);
+  }
+
+  Future<double> getGlobalDefaultBonus() => _reportsApi.getGlobalDefaultBonus();
+
+  /// Existing weeks keep their values, so nothing already loaded becomes stale.
+  Future<double> setGlobalDefaultBonus(double value, {String? reason}) async {
+    final saved = await _reportsApi.setGlobalDefaultBonus(value, reason: reason);
+    _changed(structural: false);
+    return saved;
   }
 
   Future<LedgerRow> setDefaultBonus(String reportId, String userId, double value, {String? reason}) async {
@@ -475,4 +515,32 @@ class ReportRepository extends ChangeNotifier {
 
   Future<(String, String?)> sendWhatsAppTest({required String number, required String message}) =>
       _whatsappApi.sendTest(number: number, message: message);
+
+  // --- customer reports (they read figures; nothing here changes one) ------------------------------
+  Future<CustomerList> getCustomerReports(String reportId) => _reportsApi.getCustomerReports(reportId);
+  Future<List<SendRecord>> getCustomerReportHistory(String reportId) => _reportsApi.getCustomerReportHistory(reportId);
+  Future<CustomerReport> getCustomerReport(String reportId, String userId) =>
+      _reportsApi.getCustomerReport(reportId, userId);
+  Future<CustomerReport> saveCustomerReport(String reportId, String userId,
+          {required String title, required String message, required String note, required List<String> shownRows}) =>
+      _reportsApi.saveCustomerReport(reportId, userId,
+          title: title, message: message, note: note, shownRows: shownRows);
+  Future<void> resetCustomerReport(String reportId, String userId) => _reportsApi.resetCustomerReport(reportId, userId);
+  Future<List<int>> getCustomerReportPdf(String reportId, String userId) =>
+      _reportsApi.getCustomerReportPdf(reportId, userId);
+  Future<SendRecord> sendCustomerReport(String reportId, String userId,
+          {required String channel, required String previewHash, bool resend = false, bool acknowledgeUnknown = false}) =>
+      _reportsApi.sendCustomerReport(reportId, userId,
+          channel: channel, previewHash: previewHash, resend: resend, acknowledgeUnknown: acknowledgeUnknown);
+  Future<SendRecord> recordCustomerReportOpened(String reportId, String userId, String previewHash) =>
+      _reportsApi.recordCustomerReportOpened(reportId, userId, previewHash);
+  Future<BulkSummary> customerReportBulkSummary(String reportId, List<String> userIds, String channel) =>
+      _reportsApi.customerReportBulkSummary(reportId, userIds, channel);
+  Future<ReportBulkProgress> startCustomerReportBulk(String reportId, String channel, List<Recipient> recipients) =>
+      _reportsApi.startCustomerReportBulk(reportId, channel, recipients);
+  Future<ReportBulkProgress> customerReportBulkProgress(String reportId, String batchId) =>
+      _reportsApi.customerReportBulkProgress(reportId, batchId);
+  Future<SendRecord> sendReportPdfTest(String number) => _reportsApi.sendReportPdfTest(number);
+  Future<void> confirmReportPdfTest() => _reportsApi.confirmReportPdfTest();
+
 }

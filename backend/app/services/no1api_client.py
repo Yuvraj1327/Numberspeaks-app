@@ -155,16 +155,38 @@ def _log_response(response: "httpx.Response", data) -> None:
 
 
 def send_text(number: str, message: str) -> SendOutcome:
+    return _post_message(number, {"type": "text", "text": {"preview_url": False, "body": message}})
+
+
+def send_document(number: str, pdf: bytes, filename: str, caption: str) -> SendOutcome:
+    """A PDF in two steps of the same Cloud API contract: upload the file as media, then send it by id.
+    NOT yet verified against No1API, so callers require a confirmed test document first. A failure while
+    uploading means nothing was sent."""
     if not is_available():
         raise ProviderNotConfigured("The No1API integration is not configured on the server.")
     s = get_settings()
-    body = {
-        "messaging_product": "whatsapp",
-        "recipient_type": "individual",
-        "to": _digits(number),
-        "type": "text",
-        "text": {"preview_url": False, "body": message},
-    }
+    try:
+        response = httpx.post(
+            _messages_url()[: -len("/messages")] + "/media",
+            data={"messaging_product": "whatsapp", "type": "application/pdf"},
+            files={"file": (filename, pdf, "application/pdf")},
+            headers={"Authorization": f"Bearer {s.no1api_token}"},
+            timeout=TIMEOUT,
+        )
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ProviderSendError(f"The PDF could not be uploaded ({type(exc).__name__}). Nothing was sent.") from None
+    media_id = data.get("id") if isinstance(data, dict) else None
+    if response.status_code != 200 or not media_id:
+        raise ProviderSendError(f"The PDF upload was not accepted; nothing was sent. {_describe(response)}")
+    return _post_message(number, {"type": "document", "document": {"id": media_id, "filename": filename, "caption": caption}})
+
+
+def _post_message(number: str, content: dict) -> SendOutcome:
+    if not is_available():
+        raise ProviderNotConfigured("The No1API integration is not configured on the server.")
+    s = get_settings()
+    body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": _digits(number), **content}
     try:
         response = httpx.post(
             _messages_url(),

@@ -28,8 +28,14 @@ from typing import List, Optional, Tuple
 from fastapi import HTTPException, status
 from supabase import Client
 
-from app.schemas.rm_surplus import TransferableExportInfo, TransferableLine, TransferablePreview
-from app.services import rm_surplus_service, user_table_selection_service as selection
+from app.schemas.rm_surplus import (
+    HiddenApprovable,
+    TransferableExportInfo,
+    TransferableLine,
+    TransferablePreview,
+    TransferablePreviewLine,
+)
+from app.services import rm_exemption_service, rm_surplus_service, user_table_selection_service as selection
 from app.services.carry_forward_service import TIMEZONE_NAME, ist_now, to_ist_iso
 from app.services.pdf_fonts import get_fonts
 from app.services.reports_service import REPORTS_BUCKET, fetch_all, safe_error
@@ -49,10 +55,12 @@ def _require_completed(report: dict) -> None:
 
 
 def selected_lines(db: Client, owner_id: str, report: dict) -> Tuple[List[TransferableLine], int]:
-    """(lines, number of ticked users left out). Ticked users that have no RM snapshot in this week are left out."""
+    """(lines, number of approved users left out). Only approved, not Bonus Exempt users; one without an RM
+    snapshot in this week is left out."""
     rm_surplus_service.ensure_synced(db, owner_id, report)
     snaps = rm_surplus_service.snapshots_by_user(db, owner_id, report["id"])
-    ticked = selection.get_selected(db, owner_id, report["id"], selection.report_user_ids(db, owner_id, report["id"]))
+    members = selection.report_user_ids(db, owner_id, report["id"])  # already without Bonus Exempt IDs
+    ticked = selection.get_selected(db, owner_id, report["id"], members)
     names = rm_surplus_service._names(db, owner_id)  # noqa: SLF001 - same directory the ledger uses
     lines = [
         TransferableLine(user_id=uid, username=names.get(uid, ""), default_bonus=float(money(snaps[uid]["default_bonus"])))
@@ -93,15 +101,42 @@ def to_info(row: dict, with_lines: bool = False) -> TransferableExportInfo:
     )
 
 
+def _hidden_approvable(db: Client, owner_id: str, report: dict) -> List[HiddenApprovable]:
+    """Users hidden from the table who can still be approved (Customer Report Exempt only)."""
+    members = selection.report_user_ids(db, owner_id, report["id"])
+    hidden = members & rm_exemption_service.exempt_user_ids(db, owner_id)
+    if not hidden:
+        return []
+    snaps = rm_surplus_service.snapshots_by_user(db, owner_id, report["id"])
+    ticked = set(selection.get_selected(db, owner_id, report["id"], hidden))
+    names = rm_surplus_service._names(db, owner_id)  # noqa: SLF001
+    out = [
+        HiddenApprovable(user_id=uid, username=names.get(uid, ""), approved=uid in ticked,
+                         default_bonus=float(money(snaps[uid]["default_bonus"])))
+        for uid in hidden if uid in snaps
+    ]
+    return sorted(out, key=lambda u: (u.username.casefold(), u.user_id))
+
+
 def preview(db: Client, owner_id: str, report: dict) -> TransferablePreview:
     """What the PDF would hold right now. Writes nothing."""
     _require_completed(report)
     lines, left_out = selected_lines(db, owner_id, report)
     past = _exports(db, owner_id, report["id"])
     latest = past[-1] if past else None
+    sent = {
+        r["user_id"]: float(r["actual_transferred"])
+        for r in fetch_all(
+            lambda a, b: db.table("lr_bonus_ledger").select("user_id, actual_transferred").eq("owner_id", owner_id)
+            .eq("report_id", report["id"]).order("id").range(a, b).execute()
+        )
+        if r.get("actual_transferred") is not None
+    }
     return TransferablePreview(
+        hidden_users=_hidden_approvable(db, owner_id, report),
         report_id=report["id"], week_label=week_label(report) or None, period_start=report.get("period_start"),
-        period_end=report.get("period_end"), lines=lines, user_count=len(lines), total_amount=total_of(lines),
+        period_end=report.get("period_end"), user_count=len(lines), total_amount=total_of(lines),
+        lines=[TransferablePreviewLine(**line.model_dump(), actual_transferred=sent.get(line.user_id)) for line in lines],
         skipped_unticked_count=left_out, previous_export_number=latest["export_number"] if latest else None,
         identical_to_previous=bool(latest and lines and latest["content_hash"] == content_hash(report, lines)),
     )
@@ -125,7 +160,7 @@ def generate(db: Client, owner_id: str, report: dict) -> Tuple[bytes, Transferab
         if not lines:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="No users are ticked in this week's RM Report, so there is nothing to export.",
+                detail="No bonus is approved in this week's RM Report, so there is nothing to export.",
                 headers={"X-Error-Code": "rm_nothing_selected"},
             )
         digest = content_hash(report, lines)
@@ -248,7 +283,7 @@ def render_pdf(record: dict) -> bytes:
         [
             [Paragraph("Reporting period", sub), Paragraph(period, strong), Paragraph("Export number", sub), Paragraph(f"#{record['export_number']}", strong)],
             [Paragraph("Week", sub), Paragraph(record.get("week_label") or "-", strong), Paragraph("Generated (Asia/Kolkata)", sub), Paragraph(stamp or "-", strong)],
-            [Paragraph("Users selected", sub), Paragraph(str(len(lines)), strong), Paragraph(f"Total Default Bonus ({cur})", sub),
+            [Paragraph("Approved users", sub), Paragraph(str(len(lines)), strong), Paragraph(f"Total Transferable ({cur})", sub),
              Paragraph(f"{cur} {_indian(float(record['total_amount']))}", strong)],
         ],
         colWidths=[34 * mm, 54 * mm, 44 * mm, 42 * mm],
@@ -260,7 +295,7 @@ def render_pdf(record: dict) -> bytes:
     ]))
     story += [meta, Spacer(1, 7 * mm)]
 
-    data = [["No.", "Username", f"Default Bonus ({cur})"]]
+    data = [["No.", "Username", f"Approved Default Bonus ({cur})"]]
     for i, line in enumerate(lines, start=1):
         data.append([str(i), line["username"], f"{cur} {_indian(float(line['default_bonus']))}"])
     data.append(["", "GRAND TOTAL", f"{cur} {_indian(float(record['total_amount']))}"])
@@ -278,8 +313,8 @@ def render_pdf(record: dict) -> bytes:
     story += [
         table, Spacer(1, 8 * mm),
         Paragraph(
-            "This document lists the users ticked in the RM Report together with their Default Bonus for the period above. "
-            "It is a selection report only: generating it does not mean any bonus has been transferred. "
+            "This document lists the users whose Default Bonus is approved in the RM Report for the period above. "
+            "It is a payment reference only: generating it does not mean any bonus has been transferred. "
             "Transferred bonuses are recorded separately.", note,
         ),
     ]

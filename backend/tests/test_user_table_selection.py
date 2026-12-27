@@ -119,12 +119,13 @@ def test_another_admin_cannot_read_or_change_my_selection(a, b, client, fake_db)
 
 def test_ticking_changes_no_calculation_transfer_or_stored_result(a, fake_db):
     rid, _ = a.run_week([("U1", -10000), ("U2", 4000)], "w.pdf")
-    before = {t: rows for t, rows in snapshot(fake_db).items() if t != "user_table_selections"}
+    ignored = ("user_table_selections", "rm_audit_log")  # the approval itself and its audit trail
+    before = {t: rows for t, rows in snapshot(fake_db).items() if t not in ignored}
     results_before = a.results(rid)
     tick(a, rid, "U1", "U2")
     tick(a, rid, "U1", selected=False)
     a.delete(sel_url(rid))
-    after = {t: rows for t, rows in snapshot(fake_db).items() if t != "user_table_selections"}
+    after = {t: rows for t, rows in snapshot(fake_db).items() if t not in ignored}
     assert after == before
     assert a.results(rid) == results_before
     # ticking is not a transfer: the Transferred Bonus stays "not recorded"

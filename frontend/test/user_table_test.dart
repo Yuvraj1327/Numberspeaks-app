@@ -533,18 +533,20 @@ void main() {
       await pump(tester, const UserTableScreen(reportId: 'r1'));
       final d = UserTableData.fromJson(realJson());
       final a = d.rows.firstWhere((r) => r.username == '01REVANTHSM999');
-      expect(find.text('Selected'), findsNothing);
+      expect(find.byKey(const ValueKey('totals-Approved')), findsNothing);
       await tester.tap(find.byKey(Key('check-${a.userId}')));
       await tester.pumpAndSettle();
-      expect(find.text('Selected'), findsOneWidget);
-      expect(find.textContaining('1 selected'), findsOneWidget);
+      expect(find.byKey(const ValueKey('totals-Approved')), findsOneWidget);
+      expect(find.textContaining('1 approved'), findsOneWidget);
       expect(find.text('₹4,118.00'), findsWidgets);
       await tester.tap(find.byKey(const Key('filter-selected')));
       await tester.pumpAndSettle();
       expect(find.text('1–1 of 1'), findsOneWidget);
       await tester.tap(find.byKey(const Key('clear-selection')));
       await tester.pumpAndSettle();
-      expect(find.text('Selected'), findsNothing);
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('totals-Approved')), findsNothing);
       expect(find.text('1–25 of 348'), findsOneWidget);
     });
 
@@ -554,10 +556,14 @@ void main() {
       await pump(tester, const UserTableScreen(reportId: 'r1'));
       await tester.tap(find.byKey(const Key('select-page')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('25 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('25 approved'), findsOneWidget);
       await tester.tap(find.byKey(const Key('select-all-filtered')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('348 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('348 approved'), findsOneWidget);
     });
 
     testWidgets('a filter narrows rows and totals', (tester) async {
@@ -645,14 +651,18 @@ void main() {
       expect(find.byKey(Key('user-row-${top.userId}')), findsOneWidget);
     });
 
-    testWidgets('on a phone tapping a card selects it', (tester) async {
+    testWidgets('on a phone tapping a card opens its details and approves nothing', (tester) async {
       await pump(tester, const UserTableScreen(reportId: 'r1'), size: const Size(360, 780));
       final first = UserTableData.fromJson(realJson()).rows.firstWhere((r) => r.username == '01REVANTHSM999');
       await tester.tap(find.byKey(Key('user-row-${first.userId}')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 selected'), findsOneWidget);
-      expect(tester.widget<Checkbox>(find.byKey(Key('check-${first.userId}'))).value, isTrue);
-      expect(find.text('Selected'), findsOneWidget); // the Selected totals block
+      expect(find.byKey(Key('details-${first.userId}')), findsOneWidget);
+      expect(tester.widget<Checkbox>(find.byKey(Key('check-${first.userId}'))).value, isFalse);
+      expect(tester.widget<Text>(find.byKey(Key('approval-${first.userId}'))).data, 'Not approved');
+      await tester.tap(find.byKey(Key('check-${first.userId}')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(Key('approval-${first.userId}'))).data, 'Approved');
+      expect(find.textContaining('1 approved'), findsOneWidget);
     });
 
     for (final size in const [Size(320, 568), Size(360, 740), Size(430, 932)]) {
@@ -670,7 +680,15 @@ void main() {
           ),
         ));
         await tester.pumpAndSettle();
+        final list = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+        await tester.scrollUntilVisible(find.byKey(const Key('select-all-filtered')), 200, scrollable: list);
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('select-all-filtered')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull); // the confirmation fits too
+        await tester.tap(find.byKey(const Key('approval-confirm-yes')));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.byKey(const Key('filters-button')), -200, scrollable: list);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('filters-button')));
         await tester.pumpAndSettle();
@@ -835,8 +853,8 @@ void selectionTests() {
       await close(tester); // navigate away
       await open(tester, repo); // reopen the same report
       expect(checked(tester, first), isTrue);
-      expect(find.textContaining('1 selected'), findsOneWidget);
-      expect(find.text('Selected'), findsOneWidget); // the Selected totals block is back as well
+      expect(find.textContaining('1 approved'), findsOneWidget);
+      expect(find.byKey(const ValueKey('totals-Approved')), findsOneWidget); // the Selected totals block is back as well
     });
 
     testWidgets('a tick survives a force-close and a new login (a new app instance)', (tester) async {
@@ -848,7 +866,7 @@ void selectionTests() {
       await open(tester, newApp()); // nothing is kept in the app: it all comes from the server
       expect(checked(tester, first), isTrue);
       expect(checked(tester, second), isTrue);
-      expect(find.textContaining('2 selected'), findsOneWidget);
+      expect(find.textContaining('2 approved'), findsOneWidget);
     });
 
     testWidgets('unticking is saved too', (tester) async {
@@ -867,19 +885,23 @@ void selectionTests() {
       await open(tester, repo);
       await tester.tap(find.byKey(const Key('select-all-filtered')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
+      await tester.pumpAndSettle();
       expect(backend.ticked.length, 348);
       expect(backend.calls.where((c) => c.startsWith('PUT')).length, 1);
       await close(tester);
       await open(tester, newApp());
-      expect(find.textContaining('348 selected'), findsOneWidget);
+      expect(find.textContaining('348 approved'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('clear-selection')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
       await tester.pumpAndSettle();
       expect(backend.calls, contains('DELETE /reports/r1/user-table/selection'));
       expect(backend.ticked, isEmpty);
       await close(tester);
       await open(tester, newApp());
-      expect(find.textContaining('selected'), findsNothing);
+      expect(find.textContaining(' approved  •'), findsNothing);
     });
 
     testWidgets('search, sorting and filters do not lose the ticks', (tester) async {
@@ -889,8 +911,10 @@ void selectionTests() {
       await tester.enterText(find.byType(TextField).first, 'SACHIN');
       await tester.pumpAndSettle();
       expect(find.byKey(Key('check-${first.userId}')), findsNothing); // hidden by the search ...
-      expect(find.textContaining('1 selected'), findsOneWidget); // ... but still ticked
+      expect(find.textContaining('1 approved'), findsOneWidget); // ... but still ticked
       await tester.tap(find.byKey(const Key('select-all-filtered')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('approval-confirm-yes')));
       await tester.pumpAndSettle();
       expect(backend.ticked.contains(first.userId), isTrue);
       expect(backend.ticked.length, greaterThan(1));
@@ -915,6 +939,8 @@ void selectionTests() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(backend.calls.where((c) => c == 'GET /reports/r1/user-table').length, 2);
+      await tester.scrollUntilVisible(find.byKey(Key('check-${first.userId}')), 200,
+          scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first);
       expect(checked(tester, first), isTrue);
       expect(find.textContaining('1 of 348'), findsWidgets); // the search is still applied
     });
@@ -924,7 +950,7 @@ void selectionTests() {
       backend.failSaves = true;
       await tapCheck(tester, first);
       expect(checked(tester, first), isFalse); // never shows a tick that is not stored
-      expect(find.textContaining('Could not save the selection'), findsOneWidget);
+      expect(find.textContaining('Could not save the approval'), findsOneWidget);
       expect(backend.ticked, isEmpty);
       backend.failSaves = false;
       await tester.pump(const Duration(seconds: 5));

@@ -1,6 +1,8 @@
 """
 The User-wise Report Table of one weekly report (columns as in RM REPORT.pdf).
 
+Exempted IDs (rm_exemption_service) are left out, so totals and the CSV leave them out too.
+
 Nothing here writes or feeds back into the bonus engine. It takes the rows the Results screen already shows for
 this report (same annotate_* post-processing, same owner scoping) and lays them out as a table, next to the
 week's RM ledger snapshot (rm_weekly_surplus). Opening the table can bring a stale ledger up to date (derived,
@@ -27,7 +29,7 @@ from typing import List, Optional
 from supabase import Client
 
 from app.schemas.user_table import UserTable, UserTableColumn, UserTableRow, UserTableTotals
-from app.services import carry_forward_service, rm_surplus_service
+from app.services import carry_forward_service, rm_exemption_service, rm_surplus_service
 from app.services import user_table_selection_service as selection
 from app.services.backup_service import _csv, _text
 from app.services.carry_forward_service import annotate_carry_forward
@@ -51,7 +53,7 @@ COLUMNS: List[UserTableColumn] = [
         key="default_bonus", label="Default Bonus", available=True,
         source="This week's Default Bonus (100 unless edited for this user and week)",
     ),
-    UserTableColumn(key="checkbox", label="Checkbox", available=True, source="Your saved tick-mark for this week (not a payment status)"),
+    UserTableColumn(key="checkbox", label="Checkbox", available=True, source="Your bonus approval for this week (not a payment status)"),
     UserTableColumn(
         key="transferred_bonus", label="Transferred Bonus", available=True,
         source="Coins recorded as transferred for this week (blank = not recorded)",
@@ -71,8 +73,11 @@ def build_user_table(db: Client, owner_id: str, report: dict) -> UserTable:
     results = annotate_lr(db, owner_id, report_id, annotate_results(db, owner_id, report_id, results))
     results = annotate_carry_forward(db, owner_id, report_id, results)  # display only, as on Results
 
+    exempt = rm_exemption_service.exempt_user_ids(db, owner_id)  # not shown here; their data is untouched
     rows = []
     for r in results:
+        if r.user_id in exempt:
+            continue
         snap = snaps.get(r.user_id)
         rows.append(
             UserTableRow(
@@ -116,6 +121,7 @@ def build_user_table(db: Client, owner_id: str, report: dict) -> UserTable:
         status=report.get("status") or "",
         carry_forward_file_name=active["file_name"] if active else None,
         master_imported=rm_surplus_service.active_master(db, owner_id) is not None,
+        approval_rule_applies=rm_surplus_service.current_approvals(db, owner_id).applies(report),
         ledger_review_count=sum(1 for r in rows if r.surplus_status not in ("ok", "not_calculated", "before_start")),
         columns=COLUMNS,
         rows=rows,

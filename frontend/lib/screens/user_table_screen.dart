@@ -13,6 +13,8 @@ import '../widgets/error_view.dart';
 import '../widgets/figures.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/rm_surplus_widgets.dart';
+import '../widgets/transferable_bonus_tab.dart';
+import '../widgets/customer_reports_tab.dart';
 import '../widgets/ui_kit.dart';
 
 /// The users of ONE weekly report, laid out as in RM REPORT.pdf: Username, Client Activity, Surplus Bonus,
@@ -31,14 +33,15 @@ class UserTableScreen extends StatefulWidget {
   State<UserTableScreen> createState() => _UserTableScreenState();
 }
 
-class _UserTableScreenState extends State<UserTableScreen> {
+class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 3, vsync: this);
   UserTableData? _data;
   UserTableView? _view;
   bool _loading = true;
   String? _error;
   final _search = TextEditingController();
 
-  /// Saves of the checkbox selection run one after another (in the order the admin made them).
+  /// Saves of the approval checkboxes run one after another (in the order the admin made them).
   Future<void> _saveQueue = Future<void>.value();
   int _saving = 0;
 
@@ -54,6 +57,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
   @override
   void dispose() {
     _search.dispose();
+    _tabs.dispose();
     super.dispose();
   }
 
@@ -85,6 +89,64 @@ class _UserTableScreenState extends State<UserTableScreen> {
   }
 
   void _change(VoidCallback fn) => setState(fn);
+
+  /// Re-reads the figures without a spinner (an approval changed the surplus).
+  Future<void> _refreshFigures() async {
+    try {
+      final data = await context.read<ReportRepository>().getUserTable(widget.reportId);
+      if (!mounted || _saving > 0) return; // a newer save will refresh again
+      setState(() {
+        _data = data;
+        _view = _view!.reloaded(data.rows, data.selectedUserIds);
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Saved, but the surplus could not be refreshed: ${e.userMessage}')));
+    }
+  }
+
+  /// A change of many approvals at once is always confirmed.
+  Future<bool> _confirmBulk(String title) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          key: const Key('approval-confirm'),
+          scrollable: true,
+          title: Text(title),
+          content: Text(_data!.approvalRuleApplies
+              ? 'This changes who is in the Transferable Bonus and the Closing Surplus of this and later weeks. '
+                  'It does not record any payment.'
+              : 'This changes who is in the Transferable Bonus. It does not record any payment.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: const Text('Cancel')),
+            FilledButton(
+                key: const Key('approval-confirm-yes'),
+                onPressed: () => Navigator.of(dialog).pop(true),
+                child: const Text('Confirm')),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _approveAll(int count) async {
+    if (!await _confirmBulk('Approve $count user${count == 1 ? '' : 's'}?') || !mounted) return;
+    _select((v) => v.selectAllFiltered(), on: true);
+  }
+
+  Future<void> _removeAll() async {
+    if (!await _confirmBulk('Remove all approvals of this week?') || !mounted) return;
+    _deselectAll();
+  }
+
+  Future<void> _approvePage() async {
+    final on = _view!.pageSelection != true;
+    final count = _view!.pageRows.length;
+    final title = on ? 'Approve the $count users on this page?' : 'Remove the approvals of this page?';
+    if (!await _confirmBulk(title) || !mounted) return;
+    _select((v) => v.setPageSelected(on), on: on);
+  }
 
   /// Ticks / unticks on screen at once, then saves it (so a change is never lost by leaving the screen).
   /// [mutate] changes the view and returns the ids it changed. If the save fails the change is undone and
@@ -129,7 +191,9 @@ class _UserTableScreenState extends State<UserTableScreen> {
         } else {
           await repo.setUserTableSelection(reportId, ids, selected: on);
         }
-        if (mounted) setState(() => _saving--);
+        if (!mounted) return;
+        setState(() => _saving--);
+        if (_saving == 0 && (_data?.approvalRuleApplies ?? false)) await _refreshFigures();
       } catch (e) {
         if (!mounted) return;
         setState(() {
@@ -144,7 +208,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(
             content: Text(
-              'Could not save the selection (${e is ApiException ? e.userMessage : 'no connection'}). Please try again.',
+              'Could not save the approval (${e is ApiException ? e.userMessage : 'no connection'}). Please try again.',
             ),
           ));
       }
@@ -183,6 +247,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
           columns: data.columns,
           rows: rows,
           selectedUserIds: _view!.selected.toList(),
+          approvalRuleApplies: data.approvalRuleApplies,
         );
       });
       messenger
@@ -224,6 +289,11 @@ class _UserTableScreenState extends State<UserTableScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('User Table'),
+        bottom: TabBar(controller: _tabs, tabs: const [
+          Tab(key: Key('tab-users'), text: 'Users'),
+          Tab(key: Key('tab-transferable'), text: 'Transferable Bonus'),
+          Tab(key: Key('tab-reports'), text: 'Reports'),
+        ]),
         actions: [
           IconButton(
             key: const Key('rm-master-appbar'),
@@ -237,9 +307,17 @@ class _UserTableScreenState extends State<UserTableScreen> {
           ? const LoadingView(message: 'Loading users…')
           : _error != null || data == null
               ? ErrorView(message: _error ?? 'Could not load the table.', onRetry: _load)
-              : LayoutBuilder(
-                  builder: (context, constraints) =>
-                      _content(data, _view!, wide: constraints.maxWidth >= _tableMinWidth),
+              : TabBarView(
+                  controller: _tabs,
+                  physics: const NeverScrollableScrollPhysics(), // the wide table scrolls sideways itself
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, constraints) =>
+                          _content(data, _view!, wide: constraints.maxWidth >= _tableMinWidth),
+                    ),
+                    TransferableBonusTab(reportId: widget.reportId, pendingSaves: () => _saveQueue),
+                    CustomerReportsTab(reportId: widget.reportId),
+                  ],
                 ),
     );
   }
@@ -261,6 +339,17 @@ class _UserTableScreenState extends State<UserTableScreen> {
           wide ? _toolbarWide(view) : _toolbarCompact(view),
           const SizedBox(height: AppSpacing.xs),
           _selectionBar(view),
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: Text(
+              data.approvalRuleApplies
+                  ? 'Checkbox = bonus approval. Only approved bonuses add to the surplus and the Transferable Bonus.'
+                  : 'Checkbox = bonus approval for the Transferable Bonus. The approval rule for the surplus does '
+                      'not apply to this week (Settings → Bonus Approval Rule).',
+              key: const Key('approval-rule-note'),
+              style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+            ),
+          ),
           if (wide)
             AppCard(
               padding: EdgeInsets.zero,
@@ -313,18 +402,18 @@ class _UserTableScreenState extends State<UserTableScreen> {
           ),
           const SizedBox(width: AppSpacing.sm),
           Tooltip(
-            message: 'Preview and download the Transferable Bonus PDF of the ticked users',
+            message: 'The Transferable Bonus of the approved users, and its PDF',
             child: wide
                 ? FilledButton.tonalIcon(
                     key: const Key('user-table-transferable'),
                     style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
-                    onPressed: d.rows.isEmpty ? null : () => showTransferablePreview(context, widget.reportId),
+                    onPressed: () => _tabs.animateTo(1),
                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                     label: const Text('Transferable'),
                   )
                 : IconButton.filledTonal(
                     key: const Key('user-table-transferable'),
-                    onPressed: d.rows.isEmpty ? null : () => showTransferablePreview(context, widget.reportId),
+                    onPressed: () => _tabs.animateTo(1),
                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
                   ),
           ),
@@ -374,7 +463,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
     final scopes = <(String, UserTableTotals)>[
       ('All users in this week', view.totalsAll),
       if (view.filtersActive) ('Matching search / filters', view.totalsFiltered),
-      if (view.selected.isNotEmpty) ('Selected', view.totalsSelected),
+      if (view.selected.isNotEmpty) ('Approved', view.totalsSelected),
     ];
 
     Widget stat(String caption, String value, {Color? color}) => Expanded(
@@ -480,7 +569,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
         alignment: Alignment.centerLeft,
         child: FilterChip(
           key: const Key('filter-selected'),
-          label: const Text('Selected only'),
+          label: const Text('Approved only'),
           selected: view.selectedOnly,
           onSelected: (v) => apply(() {
             view.selectedOnly = v;
@@ -684,7 +773,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
         child: InkWell(
           key: Key('user-row-${r.userId}'),
           borderRadius: BorderRadius.circular(16),
-          onTap: () => _toggle(r.userId),
+          onTap: () => _change(() => open ? _expanded.remove(r.userId) : _expanded.add(r.userId)),
           child: Container(
             padding: const EdgeInsets.fromLTRB(4, 8, AppSpacing.sm + 4, AppSpacing.sm + 4),
             decoration: BoxDecoration(
@@ -707,6 +796,12 @@ class _UserTableScreenState extends State<UserTableScreen> {
                       children: [
                         Text(r.username,
                             maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                        Text(isSelected ? 'Approved' : 'Not approved',
+                            key: Key('approval-${r.userId}'),
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: isSelected ? AppTheme.blue : AppTheme.textMuted)),
                         if (r.clientId != null && r.clientId!.isNotEmpty)
                           Text('Client ID ${r.clientId}',
                               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
@@ -794,7 +889,10 @@ class _UserTableScreenState extends State<UserTableScreen> {
       child: Column(children: [
         line('client_activity', 'Client Activity', dash),
         line('actual_bonus', 'Actual Bonus', money('actual', r.actualBonus)),
-        line('default_bonus', r.defaultBonusEdited ? 'Default Bonus (edited)' : 'Default Bonus', money('default', r.defaultBonus)),
+        line(
+            'default_bonus',
+            r.defaultBonus == null ? 'Default Bonus' : 'Default Bonus · ${defaultBonusSource(r.defaultBonusEdited)}',
+            money('default', r.defaultBonus)),
         line('opening', 'Opening Surplus', money('opening', r.openingSurplus)),
         line('addition', 'Surplus Addition', money('addition', r.surplusAddition)),
         line('closing', 'Closing Surplus', money('closing', r.closingSurplus)),
@@ -824,7 +922,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
           Text(
             n == 0
                 ? '$matching of ${view.all.length} users'
-                : '$n selected  •  $matching of ${view.all.length} users shown',
+                : '$n approved  •  $matching of ${view.all.length} users shown',
             key: const Key('user-table-count'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -842,16 +940,16 @@ class _UserTableScreenState extends State<UserTableScreen> {
           if (matching > 0)
             TextButton(
               key: const Key('select-all-filtered'),
-              onPressed: () => _select((v) => v.selectAllFiltered(), on: true),
+              onPressed: _saving > 0 ? null : () => _approveAll(matching),
               child: Text(view.filtersActive
-                  ? 'Select all $matching shown'
-                  : 'Select all $matching'),
+                  ? 'Approve all $matching shown'
+                  : 'Approve all $matching'),
             ),
           if (n > 0)
             TextButton(
               key: const Key('clear-selection'),
-              onPressed: _deselectAll,
-              child: const Text('Deselect all'),
+              onPressed: _saving > 0 ? null : _removeAll,
+              child: const Text('Remove all approvals'),
             ),
         ],
       ),
@@ -948,17 +1046,12 @@ class _UserTableScreenState extends State<UserTableScreen> {
     if (key == 'checkbox') {
       return Center(
         child: Tooltip(
-          message: 'Select / clear every user on this page',
+          message: 'Approve / remove approval of every user on this page',
           child: Checkbox(
             key: const Key('select-page'),
             tristate: true,
             value: view.pageSelection,
-            onChanged: view.pageRows.isEmpty
-                ? null
-                : (_) {
-                    final on = view.pageSelection != true;
-                    _select((v) => v.setPageSelected(on), on: on);
-                  },
+            onChanged: view.pageRows.isEmpty || _saving > 0 ? null : (_) => _approvePage(),
           ),
         ),
       );
@@ -1028,7 +1121,7 @@ class _UserTableScreenState extends State<UserTableScreen> {
 
     return InkWell(
       key: Key('user-row-${r.userId}'),
-      onTap: () => _toggle(r.userId),
+      onTap: () => _openBreakdown(r),
       child: Container(
         height: 56,
         decoration: BoxDecoration(
@@ -1104,26 +1197,47 @@ class _UserTableScreenState extends State<UserTableScreen> {
                 : InkWell(
                     key: Key('edit-default-${r.userId}'),
                     onTap: () => _editDefault(r),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Flexible(child: Text(Formatters.rupees(r.defaultBonus!),
-                          key: Key('default-${r.userId}'),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: r.defaultBonusEdited ? kSurplusColor : null))),
-                      const SizedBox(width: 4),
-                      Icon(Icons.edit_outlined, size: 14, color: AppTheme.textMuted.withValues(alpha: 0.8)),
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(child: Text(Formatters.rupees(r.defaultBonus!),
+                            key: Key('default-${r.userId}'),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: r.defaultBonusEdited ? kSurplusColor : null))),
+                        const SizedBox(width: 4),
+                        Icon(Icons.edit_outlined, size: 14, color: AppTheme.textMuted.withValues(alpha: 0.8)),
+                      ]),
+                      Tooltip(
+                        message: defaultBonusSource(r.defaultBonusEdited),
+                        child: Text(r.defaultBonusEdited ? 'Override' : 'Global',
+                            key: Key('default-source-${r.userId}'),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 10.5,
+                                color: r.defaultBonusEdited ? kSurplusColor : AppTheme.textMuted)),
+                      ),
                     ]),
                   ),
             right: true,
           ),
           cell(
             6,
-            Checkbox(
-              key: Key('check-${r.userId}'),
-              value: isSelected,
-              onChanged: (_) => _toggle(r.userId),
-            ),
+            Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(
+                height: 30,
+                child: Checkbox(
+                  key: Key('check-${r.userId}'),
+                  value: isSelected,
+                  onChanged: (_) => _toggle(r.userId),
+                ),
+              ),
+              Text(isSelected ? 'Approved' : 'Not approved',
+                  key: Key('approval-${r.userId}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: isSelected ? AppTheme.blue : AppTheme.textMuted)),
+            ]),
           ),
           cell(
             7,

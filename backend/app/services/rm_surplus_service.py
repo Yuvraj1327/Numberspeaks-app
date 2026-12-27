@@ -16,6 +16,11 @@ What it keeps
   pending entry (never dropped, never invented) and links to the user if/when one with exactly that name exists.
   A user with no initial surplus is NOT treated as 0: their weeks are flagged `needs_master` for the admin, who
   resolves them with an explicit value.
+* The Global Default Bonus (per admin, `bonus_settings.rm_default_bonus`, Rs 100 until changed) and, per report
+  week, the value of it that was in force (`rm_week_defaults`), frozen the first time the week gets figures.
+  Changing the global setting therefore never changes a week that already exists.
+* The Bonus Approval rule (`bonus_settings.rm_approval_starts_on`): in weeks starting on / after that date the
+  Default Bonus is added only for users whose tick (`user_table_selections`) is set and who are not Bonus Exempt.
 * ONE snapshot row per user per weekly report (`rm_weekly_surplus`): opening, default bonus, actual bonus,
   addition, closing, week dates, submission time (Asia/Kolkata). See rm_surplus_calculator.py for the formula.
 
@@ -38,6 +43,9 @@ from supabase import Client
 
 from app.schemas.carry_forward import CarryForwardRow
 from app.schemas.rm_surplus import (
+    ApprovalRulePreview,
+    ApprovalUserChange,
+    ApprovalWeekPreview,
     LedgerRow,
     LedgerSummary,
     MasterImportInfo,
@@ -50,6 +58,7 @@ from app.schemas.rm_surplus import (
     UnresolvedUser,
 )
 from app.services.bonus_calculator import is_admin_level
+from app.services.rm_exemption_service import bonus_exempt_since, exempt_user_ids
 from app.services.carry_forward_service import (
     TIMEZONE_NAME,
     classify_rows,
@@ -72,10 +81,13 @@ from app.services.rm_surplus_calculator import (
     MIN_DEFAULT_BONUS,
     FLAG_BASELINE_WEEK,
     FLAG_NEW_USER_ZERO_OPENING,
+    FLAG_NEGATIVE_AS_BONUS,
+    FLAG_NOT_APPROVED,
     compute_week,
     dec,
     money,
 )
+from app.services.settings_service import get_bonus_settings
 from app.services.surplus_extractor import SurplusPdfError, extract_surplus_rows, normalize_username
 from app.services.users_service import week_label
 
@@ -127,6 +139,20 @@ def audit(db: Client, owner_id: str, event: str, *, report_id: Optional[str] = N
                 "details": details or {}, "created_at": ist_now().isoformat(), "created_timezone": TIMEZONE_NAME,
             }
         ).execute()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not write the RM audit log (%s): %s", event, safe_error(exc))
+
+
+def audit_many(db: Client, owner_id: str, event: str, report_id: str, entries: List[Tuple[str, dict]]) -> None:
+    """One audit row per (user_id, details), written in batches. Like audit(), a failure is logged, not raised."""
+    now = ist_now().isoformat()
+    try:
+        for chunk in chunked([
+            {"owner_id": owner_id, "event": event, "report_id": report_id, "user_id": uid, "details": details,
+             "created_at": now, "created_timezone": TIMEZONE_NAME}
+            for uid, details in entries
+        ], INSERT_CHUNK):
+            db.table("rm_audit_log").insert(chunk).execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not write the RM audit log (%s): %s", event, safe_error(exc))
 
@@ -468,6 +494,175 @@ def _link_pending(db: Client, owner_id: str) -> int:
     return linked
 
 
+# --- the Global Default Bonus -----------------------------------------------------------------------------------
+
+
+def global_default(db: Client, owner_id: str) -> Decimal:
+    """This admin's configured Global Default Bonus; Rs 100 if it was never changed."""
+    rows = db.table("bonus_settings").select("*").eq("owner_id", owner_id).limit(1).execute().data or []
+    value = rows[0].get("rm_default_bonus") if rows else None
+    return money(DEFAULT_BONUS if value is None else value)
+
+
+def week_defaults(db: Client, owner_id: str) -> Dict[str, Decimal]:
+    """report_id -> the Global Default Bonus frozen for that week."""
+    rows = fetch_all(
+        lambda a, b: db.table("rm_week_defaults").select("report_id, default_bonus").eq("owner_id", owner_id)
+        .order("id").range(a, b).execute()
+    )
+    return {r["report_id"]: dec(r["default_bonus"]) for r in rows}
+
+
+def _freeze_week_defaults(db: Client, owner_id: str, report_ids: Iterable[str],
+                          with_snapshots: set) -> Dict[str, Decimal]:
+    """Records the Global Default of every given week that has none yet, and returns all of them. A week that
+    already has figures but no record predates the setting, so its default was Rs 100. A recorded week is never
+    rewritten."""
+    frozen = week_defaults(db, owner_id)
+    missing = [rid for rid in dict.fromkeys(report_ids) if rid not in frozen]
+    if not missing:
+        return frozen
+    current = global_default(db, owner_id)
+    rows = [{"owner_id": owner_id, "report_id": rid,
+             "default_bonus": _num(DEFAULT_BONUS if rid in with_snapshots else current)} for rid in missing]
+    for chunk in chunked(rows, INSERT_CHUNK):
+        db.table("rm_week_defaults").upsert(chunk, on_conflict="owner_id,report_id", ignore_duplicates=True).execute()
+    frozen.update({r["report_id"]: dec(r["default_bonus"]) for r in rows})
+    return frozen
+
+
+def _save_setting(db: Client, owner_id: str, values: dict) -> None:
+    """Writes RM columns of this admin's settings row without touching the bonus rates."""
+    row = {"owner_id": owner_id, **values}
+    if not db.table("bonus_settings").select("owner_id").eq("owner_id", owner_id).limit(1).execute().data:
+        rates = get_bonus_settings(db, owner_id)  # a new settings row keeps the configured bonus rates
+        row.update({"personal_rate": rates.personal_rate, "referral_rate": rates.referral_rate})
+    db.table("bonus_settings").upsert(row, on_conflict="owner_id").execute()
+
+
+def set_global_default(db: Client, owner_id: str, value: float, reason: Optional[str]) -> Decimal:
+    """Changes the Global Default Bonus for weeks that get their first figures from now on. No snapshot is
+    touched: existing weeks and individual overrides keep their values. Saving the current value does nothing."""
+    new_value = money(value)
+    if new_value < MIN_DEFAULT_BONUS:
+        raise HTTPException(status_code=422, detail="The Default Bonus cannot be below Rs 100.")
+    with _owner_lock(owner_id):
+        old_value = global_default(db, owner_id)
+        if new_value == old_value:
+            return old_value
+        # First pin every existing week to what it has now, so the new value cannot reach back to it.
+        with_snapshots = {s["report_id"] for s in _snapshots(db, owner_id)}
+        existing = [r["id"] for r in completed_reports(db, owner_id)]
+        _freeze_week_defaults(db, owner_id, existing + sorted(with_snapshots), with_snapshots)
+
+        _save_setting(db, owner_id, {"rm_default_bonus": _num(new_value)})
+        audit(db, owner_id, "global_default_bonus_changed", details={
+            "old": float(old_value), "new": float(new_value), "admin_id": owner_id,
+            "reason": (reason or "").strip() or None,
+        })
+        return new_value
+
+
+# --- the Bonus Approval rule -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Approvals:
+    """What the chain needs to know about the Bonus Approval rule."""
+
+    starts_on: Optional[str] = None  # None = the rule is off
+    ticked: frozenset = frozenset()  # (report_id, user_id) with a saved approval
+    exempt_since: Dict[str, str] = field(default_factory=dict)  # Bonus Exempt user_id -> from which date
+
+    def applies(self, report: dict) -> bool:
+        return bool(self.starts_on) and week_start_of(report) >= self.starts_on
+
+    def approved(self, report: dict, user_id: str) -> bool:
+        if (report["id"], user_id) not in self.ticked:
+            return False
+        since = self.exempt_since.get(user_id)
+        # an exemption never reaches back into a week that had ended before it
+        return not since or (report.get("period_end") or week_start_of(report))[:10] < since
+
+
+def approval_starts_on(db: Client, owner_id: str) -> Optional[str]:
+    rows = db.table("bonus_settings").select("*").eq("owner_id", owner_id).limit(1).execute().data or []
+    value = rows[0].get("rm_approval_starts_on") if rows else None
+    return str(value)[:10] if value else None
+
+
+def load_approvals(db: Client, owner_id: str, starts_on: Optional[str]) -> Approvals:
+    if not starts_on:
+        return Approvals()
+    ticked = fetch_all(
+        lambda a, b: db.table("user_table_selections").select("report_id, user_id").eq("owner_id", owner_id)
+        .order("id").range(a, b).execute()
+    )
+    return Approvals(starts_on, frozenset((t["report_id"], t["user_id"]) for t in ticked),
+                     bonus_exempt_since(db, owner_id))
+
+
+def current_approvals(db: Client, owner_id: str) -> Approvals:
+    return load_approvals(db, owner_id, approval_starts_on(db, owner_id))
+
+
+def sync_if_approval_rule(db: Client, owner_id: str) -> None:
+    """After an action that can change who is approved."""
+    if approval_starts_on(db, owner_id):
+        safe_sync(db, owner_id)
+
+
+def approval_rule_preview(db: Client, owner_id: str, starts_on: Optional[str]) -> ApprovalRulePreview:
+    """Old versus new figures if the rule started on `starts_on`. Writes NOTHING."""
+    starts_on = _check_starts_on(starts_on)
+    snapshots = _snapshots(db, owner_id)
+    defaults, frozen = _stored_defaults(snapshots), week_defaults(db, owner_id)
+    master, ledger_from = master_amounts(db, owner_id), (active_master(db, owner_id) or {}).get("starts_on")
+    chain = [(r, _calculated_rows(db, owner_id, r["id"])) for r in completed_reports(db, owner_id)]
+    current = approval_starts_on(db, owner_id)
+    new_rule = load_approvals(db, owner_id, starts_on)
+    old = compute_chain(chain, master, defaults, ledger_from, frozen, load_approvals(db, owner_id, current))
+    new = compute_chain(chain, master, defaults, ledger_from, frozen, new_rule)
+    names = _names(db, owner_id)
+
+    weeks = []
+    for report, rows in chain:
+        keys = [(report["id"], r["user_id"]) for r in rows]
+        changed = [
+            ApprovalUserChange(username=names.get(k[1], ""), old_closing=_opt_float(old[k].closing),
+                               new_closing=_opt_float(new[k].closing))
+            for k in keys if old[k].closing != new[k].closing
+        ]
+        under = new_rule.applies(report)
+        if not under and not changed:
+            continue
+
+        def total(lines, attr):
+            return float(sum((getattr(lines[k], attr) or Decimal(0) for k in keys), Decimal(0)))
+
+        approved = sum(1 for k in keys if new_rule.approved(report, k[1])) if under else 0
+        weeks.append(ApprovalWeekPreview(
+            report_id=report["id"], week_label=week_label(report) or report.get("file_name") or "",
+            under_rule=under, users=len(keys), approved=approved, not_approved=len(keys) - approved if under else 0,
+            old_addition_total=total(old, "addition"), new_addition_total=total(new, "addition"),
+            old_closing_total=total(old, "closing"), new_closing_total=total(new, "closing"),
+            changed=sorted(changed, key=lambda c: c.username.casefold()),
+        ))
+    return ApprovalRulePreview(current_starts_on=current, starts_on=starts_on, weeks=weeks)
+
+
+def set_approval_rule(db: Client, owner_id: str, starts_on: Optional[str]) -> Optional[str]:
+    """Sets (or with None switches off) the week from which approval decides the surplus, and re-derives the ledger."""
+    starts_on = _check_starts_on(starts_on)
+    with _owner_lock(owner_id):
+        old = approval_starts_on(db, owner_id)
+        if old != starts_on:
+            _save_setting(db, owner_id, {"rm_approval_starts_on": starts_on})
+            audit(db, owner_id, "approval_rule_changed", details={"old": old, "new": starts_on, "admin_id": owner_id})
+        sync(db, owner_id)
+    return starts_on
+
+
 # --- the ledger: pure chain ---------------------------------------------------------------------------------------------
 
 
@@ -496,11 +691,15 @@ def compute_chain(
     master: Dict[str, Decimal],
     defaults: Dict[Tuple[str, str], Decimal],
     starts_on: Optional[str],
+    week_default: Optional[Dict[str, Decimal]] = None,
+    approvals: Optional["Approvals"] = None,
 ) -> Dict[Tuple[str, str], Line]:
     """Replays the calculated weeks oldest to newest.
 
     `chain`: (report, rows) in chronological order; each row has user_id, total_bonus (None = unknown) and
     calc_basis. `master`: user_id -> initial surplus. `defaults`: (report_id, user_id) -> a stored Default Bonus.
+    `week_default`: report_id -> that week's Global Default, used where no value is stored for the user yet.
+    `approvals`: the Bonus Approval rule; None = off.
     Pure: no I/O, so the same function drives the real sync and the Smart Date Correction preview.
 
     New users (client rule): when the ledger has a start date, the master covers the weeks BEFORE it. A user the
@@ -519,7 +718,8 @@ def compute_chain(
             uid = row["user_id"]
             line = Line(
                 report_id=report["id"], user_id=uid, period_start=report.get("period_start"),
-                period_end=report.get("period_end"), default_bonus=defaults.get((report["id"], uid), DEFAULT_BONUS),
+                period_end=report.get("period_end"),
+                default_bonus=defaults.get((report["id"], uid), (week_default or {}).get(report["id"], DEFAULT_BONUS)),
             )
             if before_start:
                 line.status = S_BEFORE_START
@@ -539,12 +739,15 @@ def compute_chain(
             if row.get("calc_basis") == "baseline":
                 line.flags.append(FLAG_BASELINE_WEEK)
 
+            approved = not (approvals and approvals.applies(report)) or approvals.approved(report, uid)
+            if not approved:
+                line.flags.append(FLAG_NOT_APPROVED)
             if line.opening is None:
                 line.status = S_NEEDS_MASTER if line.opening_source == "master" else S_BLOCKED
-            elif line.actual is None:
+            elif line.actual is None and approved:  # an unapproved week adds nothing, whatever the Actual Bonus
                 line.status = S_NEEDS_ACTUAL
             else:
-                figures = compute_week(line.opening, line.default_bonus, line.actual)
+                figures = compute_week(line.opening, line.default_bonus, line.actual or 0, approved)
                 line.addition, line.closing = figures.addition, figures.closing
                 line.flags += figures.flags
             last[uid] = line.closing
@@ -625,10 +828,13 @@ def sync(db: Client, owner_id: str) -> SyncResult:
         existing = {(s["report_id"], s["user_id"]): s for s in _snapshots(db, owner_id)}
         reports = completed_reports(db, owner_id)
         chain = [(r, _calculated_rows(db, owner_id, r["id"])) for r in reports]
-        lines = compute_chain(chain, master_amounts(db, owner_id), _stored_defaults(existing.values()), starts_on)
+        frozen = _freeze_week_defaults(db, owner_id, [r["id"] for r in reports], {rid for rid, _uid in existing})
+        lines = compute_chain(chain, master_amounts(db, owner_id), _stored_defaults(existing.values()), starts_on, frozen,
+                              current_approvals(db, owner_id))
 
         now = ist_now().isoformat()
         inserts: List[dict] = []
+        updates: List[dict] = []
         changes_by_report: Dict[str, List[dict]] = {}
         for key, line in lines.items():
             fields = _db_fields(line)
@@ -641,13 +847,15 @@ def sync(db: Client, owner_id: str) -> SyncResult:
             if _same(old, fields):
                 result.unchanged += 1
                 continue
-            db.table("rm_weekly_surplus").update({**fields, "updated_at": now}).eq("owner_id", owner_id).eq("id", old["id"]).execute()
+            updates.append({**old, **fields, "updated_at": now})
             result.updated += 1
             changes_by_report.setdefault(line.report_id, []).append(
                 {"user_id": line.user_id,
                  "old": {k: old.get(k) for k in fields if k not in ("period_start", "period_end", "flags")},
                  "new": {k: fields[k] for k in fields if k not in ("period_start", "period_end", "flags")}}
             )
+        for chunk in chunked(updates, INSERT_CHUNK):
+            db.table("rm_weekly_surplus").upsert(chunk, on_conflict="id").execute()
         for chunk in chunked(inserts, INSERT_CHUNK):
             db.table("rm_weekly_surplus").insert(chunk).execute()
         result.created = len(inserts)
@@ -670,8 +878,15 @@ def needs_sync(db: Client, owner_id: str, report: dict) -> bool:
     snaps = _snapshots(db, owner_id, report["id"])
     if {s["user_id"] for s in snaps} != calculated:
         return True
-    return any(s.get("period_start") != report.get("period_start") or s.get("period_end") != report.get("period_end")
-               for s in snaps)
+    if any(s.get("period_start") != report.get("period_start") or s.get("period_end") != report.get("period_end")
+           for s in snaps):
+        return True
+    rule = current_approvals(db, owner_id)  # repairs a ledger whose re-derive failed after an approval change
+    return any(
+        (FLAG_NOT_APPROVED in (s.get("flags") or []))
+        != (rule.applies(report) and not rule.approved(report, s["user_id"]))
+        for s in snaps if (s.get("status") or S_OK) != S_BEFORE_START
+    )
 
 
 def ensure_synced(db: Client, owner_id: str, report: dict) -> None:
@@ -716,6 +931,12 @@ def set_default_bonus(db: Client, owner_id: str, report: dict, user_id: str, val
     new_value = money(value)
     if new_value < MIN_DEFAULT_BONUS:  # the schema checks this too; this keeps every caller of the service safe
         raise HTTPException(status_code=422, detail="The Default Bonus cannot be below Rs 100.")
+    if user_id in exempt_user_ids(db, owner_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This user is in the Exempted IDs list, so is not part of the RM Report.",
+            headers={"X-Error-Code": "rm_user_exempt"},
+        )
     with _owner_lock(owner_id):
         ensure_synced(db, owner_id, report)
         snap = next((s for s in _snapshots(db, owner_id, report["id"]) if s["user_id"] == user_id), None)
@@ -739,6 +960,8 @@ def reattach_to_report(db: Client, owner_id: str, old_report_id: str, new_report
     Bonus of each user) move with the week; the next calculation re-derives the figures."""
     db.table("rm_weekly_surplus").update({"report_id": new_report_id}).eq("owner_id", owner_id).eq(
         "report_id", old_report_id).execute()
+    db.table("rm_week_defaults").update({"report_id": new_report_id}).eq("owner_id", owner_id).eq(
+        "report_id", old_report_id).execute()
     audit(db, owner_id, "ledger_reattached", report_id=new_report_id, details={"from_report_id": old_report_id})
 
 
@@ -746,7 +969,9 @@ def ledger_summary(db: Client, owner_id: str, report: dict) -> LedgerSummary:
     completed = report.get("status") == "completed"  # a week that is not calculated has no RM figures to show
     ensure_synced(db, owner_id, report)
     names = _names(db, owner_id)
-    rows = [to_ledger_row(s, names) for s in (_snapshots(db, owner_id, report["id"]) if completed else [])]
+    exempt = exempt_user_ids(db, owner_id)
+    rows = [to_ledger_row(s, names) for s in (_snapshots(db, owner_id, report["id"]) if completed else [])
+            if s["user_id"] not in exempt]
     rows.sort(key=lambda r: (r.username.casefold(), r.user_id))
     return LedgerSummary(
         report_id=report["id"], period_start=report.get("period_start"), period_end=report.get("period_end"),
@@ -771,8 +996,9 @@ def master_status(db: Client, owner_id: str) -> MasterStatus:
     reports = {r["id"]: r for r in list_reports(db, owner_id)}
     first: Dict[str, Tuple[Tuple[str, str], str, str]] = {}
     count: Dict[str, int] = {}
+    exempt = exempt_user_ids(db, owner_id)
     for s in _snapshots(db, owner_id):
-        if (s.get("status") or S_OK) in NO_REVIEW:
+        if (s.get("status") or S_OK) in NO_REVIEW or s["user_id"] in exempt:
             continue
         report = reports.get(s["report_id"])
         if report is None:
@@ -837,8 +1063,10 @@ def preview_correction_impact(
             out.append((r, rows))
         return out
 
-    old = compute_chain(chain_of(current_reports, False), master, defaults, starts_on)
-    new = compute_chain(chain_of(new_reports, True), master, defaults, starts_on)
+    frozen = week_defaults(db, owner_id)
+    rule = current_approvals(db, owner_id)
+    old = compute_chain(chain_of(current_reports, False), master, defaults, starts_on, frozen, rule)
+    new = compute_chain(chain_of(new_reports, True), master, defaults, starts_on, frozen, rule)
     names = _names(db, owner_id)
     labels = {r["id"]: (week_label(r) or r.get("file_name") or "") for r in new_reports}
     changes: List[RmSurplusChange] = []

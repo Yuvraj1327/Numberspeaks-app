@@ -8,10 +8,14 @@ carry-forward and Final Payable are computed without it, and nothing here feeds 
 Weekly rule, per user:
 
     Opening Surplus   = the previous week's Closing Surplus (the first week: the master SURPLUS value)
-    Default Bonus     = 100 unless the admin edited it for this user and week
+    Default Bonus     = the week's Global Default (Rs 100 until the admin changes it), unless the admin
+                        overrode it for this user and week
     Actual Bonus      = the week's existing bonus result (Total Bonus, T.B), read as-is
     Surplus Addition  = MAX(Default Bonus - Actual Bonus, 0)
     Closing Surplus   = Opening Surplus + Surplus Addition
+
+Bonus Approval rule (weeks from the admin's start date): the Surplus Addition is 0 unless the user's bonus of
+that week is approved.
 
     Actual < Default  -> the shortfall is added to the surplus
     Actual = Default  -> nothing is added
@@ -33,12 +37,13 @@ Number = Union[int, float, str, Decimal]
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
-DEFAULT_BONUS = Decimal("100.00")  # the initial Default Bonus of every user and week
+DEFAULT_BONUS = Decimal("100.00")  # the initial Global Default Bonus
 MIN_DEFAULT_BONUS = Decimal("100.00")  # business rule: a Default Bonus is never below Rs 100 per user per week
 
 FLAG_NEGATIVE_AS_BONUS = "negative_actual_as_bonus"
 FLAG_NEW_USER_ZERO_OPENING = "new_user_zero_opening"
 FLAG_BASELINE_WEEK = "baseline_week"
+FLAG_NOT_APPROVED = "not_approved"
 
 
 def dec(value: Number) -> Decimal:
@@ -68,9 +73,11 @@ class WeekFigures:
     flags: List[str] = field(default_factory=list)
 
 
-def compute_week(opening: Number, default_bonus: Number, actual_bonus: Number) -> WeekFigures:
+def compute_week(opening: Number, default_bonus: Number, actual_bonus: Number, approved: bool = True) -> WeekFigures:
+    """`approved` = False (a week under the Bonus Approval rule, bonus not approved): nothing is added, the
+    opening surplus carries over unchanged."""
     opening_d, default_d, actual_d = money(opening), money(default_bonus), money(actual_bonus)
-    addition = surplus_addition(default_d, actual_d)
+    addition = surplus_addition(default_d, actual_d) if approved else ZERO
     flags = [FLAG_NEGATIVE_AS_BONUS] if actual_d < 0 else []
     return WeekFigures(
         opening=opening_d,

@@ -25,5 +25,6 @@ class AppRoutes {
   static const String referralHub = '/referral-hub';
   static const String users = '/users';
   static const String rates = '/rates';
+  static const String exemptedIds = '/exempted-ids';
   static const String terms = '/terms';
 }

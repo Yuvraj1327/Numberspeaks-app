@@ -156,6 +156,9 @@ class UserTableData {
   /// tick-mark: not a payment or transfer status.
   final List<String> selectedUserIds;
 
+  /// This week is under the Bonus Approval rule: the surplus counts approved bonuses only.
+  final bool approvalRuleApplies;
+
   const UserTableData({
     required this.reportId,
     required this.weekLabel,
@@ -169,6 +172,7 @@ class UserTableData {
     required this.columns,
     required this.rows,
     this.selectedUserIds = const [],
+    this.approvalRuleApplies = false,
   });
 
   factory UserTableData.fromJson(Map<String, dynamic> json) => UserTableData(
@@ -187,6 +191,7 @@ class UserTableData {
         rows: (json['rows'] as List<dynamic>? ?? [])
             .map((e) => UserTableRow.fromJson(e as Map<String, dynamic>))
             .toList(),
+        approvalRuleApplies: json['approval_rule_applies'] as bool? ?? false,
         selectedUserIds: (json['selected_user_ids'] as List<dynamic>? ?? [])
             .map((e) => e as String)
             .toList(),

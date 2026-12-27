@@ -12,6 +12,8 @@ import '../core/responsive.dart';
 import '../core/logout_helper.dart';
 import '../repositories/auth_repository.dart';
 import '../routing/app_routes.dart';
+import '../widgets/approval_rule_card.dart';
+import '../widgets/default_bonus_card.dart';
 import '../widgets/screen_header.dart';
 import '../widgets/ui_kit.dart';
 
@@ -22,7 +24,7 @@ const String _appVersion = '1.0.0+1';
 
 /// Settings tab (embedded inside [MainShell]).
 ///
-/// A plain grouped list — Account, Casino users, Bonus rates, Theme, App
+/// A plain grouped list — Default Bonus Fixing, Account, Casino users, Bonus rates, Theme, App
 /// information, Terms & Conditions, Logout. Theme and App information are
 /// informational only (this app ships light-theme-only, and there is no
 /// backend "about" content to show), never a toggle or content that isn't
@@ -41,6 +43,10 @@ class SettingsTab extends StatelessWidget {
       children: [
         const ScreenHeader(
             eyebrow: 'Preferences', title: 'Settings', icon: Icons.tune_rounded),
+        const SizedBox(height: AppSpacing.lg),
+        const DefaultBonusCard(),
+        const SizedBox(height: AppSpacing.sm),
+        const ApprovalRuleCard(),
         const SizedBox(height: AppSpacing.lg),
         _SettingsGroup(
           children: [
@@ -61,6 +67,12 @@ class SettingsTab extends StatelessWidget {
               title: 'Referrals',
               subtitle: 'Users, referrers and the referral ledger',
               onTap: () => Navigator.of(context).pushNamed(AppRoutes.referralHub),
+            ),
+            _SettingsTile(
+              icon: Icons.person_off_outlined,
+              title: 'Exempted IDs',
+              subtitle: 'IDs left out of the RM bonus or customer reports',
+              onTap: () => Navigator.of(context).pushNamed(AppRoutes.exemptedIds),
             ),
             _SettingsTile(
               icon: Icons.tune_outlined,

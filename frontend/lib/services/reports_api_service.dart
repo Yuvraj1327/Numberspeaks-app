@@ -1,5 +1,8 @@
 import '../core/api_client.dart';
+import '../core/api_exception.dart';
+import '../models/customer_report.dart';
 import '../models/date_correction.dart';
+import '../models/rm_exemption.dart';
 import '../models/bonus_result.dart';
 import '../models/carry_forward.dart';
 import '../models/report_summary.dart';
@@ -144,6 +147,62 @@ class ReportsApiService {
   Future<void> setMasterEntry(String userId, double amount, {required String reason}) =>
       _client.put('/rm-surplus/master/users/$userId', body: {'amount': amount, 'reason': reason});
 
+  // --- Bonus Approval rule -----------------------------------------------------------------------
+
+  /// The date from which approval decides the surplus; null = rule off.
+  Future<String?> getApprovalRule() async => _ruleDate(await _client.get('/rm-surplus/approval-rule'));
+
+  Future<List<ApprovalWeekPreview>> previewApprovalRule(String startsOn) async =>
+      ((await _client.get('/rm-surplus/approval-rule/preview', query: {'starts_on': startsOn}))['weeks']
+              as List<dynamic>? ??
+              [])
+          .map((e) => ApprovalWeekPreview.fromJson(e as Map<String, dynamic>))
+          .toList();
+
+  Future<String?> setApprovalRule(String? startsOn) async =>
+      _ruleDate(await _client.put('/rm-surplus/approval-rule', body: {'starts_on': startsOn}));
+
+  static String? _ruleDate(Map<String, dynamic> json) {
+    if (!json.containsKey('starts_on')) {
+      throw const ApiException(kind: ApiErrorKind.unknown, message: 'Could not read the approval rule.');
+    }
+    return json['starts_on'] as String?;
+  }
+
+  // --- Exempted IDs ------------------------------------------------------------------------------
+
+  Future<List<Exemption>> getExemptions() async =>
+      (await _client.getList('/rm-exemptions')).map((e) => Exemption.fromJson(e as Map<String, dynamic>)).toList();
+
+  Future<List<ExemptionEvent>> getExemptionHistory() async => (await _client.getList('/rm-exemptions/history'))
+      .map((e) => ExemptionEvent.fromJson(e as Map<String, dynamic>))
+      .toList();
+
+  Future<void> addExemption(String username, ExemptionType type, {String? reason}) => _client.post('/rm-exemptions',
+      body: {'username': username, 'exemption_type': type.wire, if (reason != null) 'reason': reason});
+
+  Future<void> changeExemption(String userId, ExemptionType type, {String? reason}) =>
+      _client.put('/rm-exemptions/$userId', body: {'exemption_type': type.wire, if (reason != null) 'reason': reason});
+
+  Future<void> removeExemption(String userId, {String? reason}) => _client.delete(
+      '/rm-exemptions/$userId${reason == null ? '' : '?reason=${Uri.encodeQueryComponent(reason)}'}');
+
+  /// GET /rm-surplus/default-bonus — the Global Default Bonus. A reply without it is an error, never assumed.
+  Future<double> getGlobalDefaultBonus() async => _globalDefault(await _client.get('/rm-surplus/default-bonus'));
+
+  /// PUT /rm-surplus/default-bonus — applies to report weeks calculated from now on.
+  Future<double> setGlobalDefaultBonus(double value, {String? reason}) async =>
+      _globalDefault(await _client.put('/rm-surplus/default-bonus',
+          body: {'default_bonus': value, if (reason != null && reason.isNotEmpty) 'reason': reason}));
+
+  static double _globalDefault(Map<String, dynamic> json) {
+    final value = json['default_bonus'];
+    if (value is! num) {
+      throw const ApiException(kind: ApiErrorKind.unknown, message: 'Could not read the Global Default Bonus.');
+    }
+    return value.toDouble();
+  }
+
   /// PUT /reports/{id}/rm-surplus/{user}/default-bonus — edits ONE user's Default Bonus for ONE week.
   Future<LedgerRow> setDefaultBonus(String reportId, String userId, double value, {String? reason}) async =>
       LedgerRow.fromJson(await _client.put('/reports/$reportId/rm-surplus/$userId/default-bonus',
@@ -259,4 +318,66 @@ class ReportsApiService {
     final json = await _client.post('/reports/$reportId/validate');
     return ValidationSummary.fromJson(json);
   }
+
+  // --- customer reports ---------------------------------------------------------------------------
+  String _customers(String reportId) => '/reports/$reportId/customer-reports';
+
+  Future<CustomerList> getCustomerReports(String reportId) async =>
+      CustomerList.fromJson(await _client.get(_customers(reportId)));
+
+  Future<List<SendRecord>> getCustomerReportHistory(String reportId) async =>
+      (await _client.getList('${_customers(reportId)}/history'))
+          .map((e) => SendRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+
+  Future<CustomerReport> getCustomerReport(String reportId, String userId) async =>
+      CustomerReport.fromJson(await _client.get('${_customers(reportId)}/$userId'));
+
+  Future<CustomerReport> saveCustomerReport(String reportId, String userId,
+          {required String title, required String message, required String note, required List<String> shownRows}) async =>
+      CustomerReport.fromJson(await _client.put('${_customers(reportId)}/$userId',
+          body: {'title': title, 'message': message, 'note': note, 'shown_rows': shownRows}));
+
+  Future<void> resetCustomerReport(String reportId, String userId) =>
+      _client.delete('${_customers(reportId)}/$userId');
+
+  Future<List<int>> getCustomerReportPdf(String reportId, String userId) =>
+      _client.getBytes('${_customers(reportId)}/$userId/pdf');
+
+  Future<SendRecord> sendCustomerReport(String reportId, String userId,
+          {required String channel, required String previewHash, bool resend = false, bool acknowledgeUnknown = false}) async =>
+      SendRecord.fromJson(await _client.post('${_customers(reportId)}/$userId/send', body: {
+        'channel': channel,
+        'preview_hash': previewHash,
+        'confirmed': true,
+        'resend': resend,
+        'acknowledge_unknown': acknowledgeUnknown,
+      }));
+
+  Future<SendRecord> recordCustomerReportOpened(String reportId, String userId, String previewHash) async =>
+      SendRecord.fromJson(
+          await _client.post('${_customers(reportId)}/$userId/opened', body: {'preview_hash': previewHash}));
+
+  Future<BulkSummary> customerReportBulkSummary(String reportId, List<String> userIds, String channel) async =>
+      BulkSummary.fromJson(await _client.post('${_customers(reportId)}/bulk-summary',
+          body: {'user_ids': userIds, 'channel': channel}));
+
+  Future<ReportBulkProgress> startCustomerReportBulk(
+          String reportId, String channel, List<Recipient> recipients) async =>
+      ReportBulkProgress.fromJson(await _client.post('${_customers(reportId)}/bulk', body: {
+        'channel': channel,
+        'confirmed': true,
+        'items': [
+          for (final r in recipients) {'user_id': r.userId, 'preview_hash': r.previewHash}
+        ],
+      }));
+
+  Future<ReportBulkProgress> customerReportBulkProgress(String reportId, String batchId) async =>
+      ReportBulkProgress.fromJson(await _client.get('${_customers(reportId)}/bulk/$batchId'));
+
+  Future<SendRecord> sendReportPdfTest(String number) async => SendRecord.fromJson(await _client
+      .post('/customer-reports/document-test', body: {'whatsapp_number': number, 'authorized': true}));
+
+  Future<void> confirmReportPdfTest() => _client.post('/customer-reports/document-test/confirm');
+
 }

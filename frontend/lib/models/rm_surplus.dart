@@ -240,12 +240,26 @@ class TransferableLine {
   final String username;
   final double defaultBonus;
 
-  const TransferableLine({required this.userId, required this.username, required this.defaultBonus});
+  /// The recorded transfer of this week; null = none recorded. Display only.
+  final double? actualTransferred;
+
+  /// Used for users hidden from the table: whether their bonus is approved.
+  final bool approved;
+
+  const TransferableLine({
+    required this.userId,
+    required this.username,
+    required this.defaultBonus,
+    this.actualTransferred,
+    this.approved = false,
+  });
 
   factory TransferableLine.fromJson(Map<String, dynamic> json) => TransferableLine(
         userId: json['user_id'] as String? ?? '',
         username: json['username'] as String? ?? '',
         defaultBonus: toDoubleOrNull(json['default_bonus']) ?? 0,
+        actualTransferred: toDoubleOrNull(json['actual_transferred']),
+        approved: json['approved'] as bool? ?? false,
       );
 }
 
@@ -256,6 +270,9 @@ class TransferablePreview {
   final String? periodStart;
   final String? periodEnd;
   final List<TransferableLine> lines;
+
+  /// Customer Report Exempt users: not in the table, approved from the Transferable Bonus tab.
+  final List<TransferableLine> hiddenUsers;
   final int userCount;
   final double totalAmount;
   final int skippedUntickedCount;
@@ -267,6 +284,7 @@ class TransferablePreview {
     this.periodStart,
     this.periodEnd,
     required this.lines,
+    this.hiddenUsers = const [],
     required this.userCount,
     required this.totalAmount,
     this.skippedUntickedCount = 0,
@@ -279,6 +297,9 @@ class TransferablePreview {
         periodStart: json['period_start'] as String?,
         periodEnd: json['period_end'] as String?,
         lines: (json['lines'] as List<dynamic>? ?? [])
+            .map((e) => TransferableLine.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        hiddenUsers: (json['hidden_users'] as List<dynamic>? ?? [])
             .map((e) => TransferableLine.fromJson(e as Map<String, dynamic>))
             .toList(),
         userCount: (json['user_count'] as num?)?.toInt() ?? 0,
@@ -306,4 +327,32 @@ class TransferablePdf {
     required this.userCount,
     required this.total,
   });
+}
+
+/// Old versus new surplus of one week, if the Bonus Approval rule started on a given date.
+class ApprovalWeekPreview {
+  final String weekLabel;
+  final int approved;
+  final int notApproved;
+  final double oldClosingTotal;
+  final double newClosingTotal;
+  final int changedUsers;
+
+  const ApprovalWeekPreview({
+    required this.weekLabel,
+    required this.approved,
+    required this.notApproved,
+    required this.oldClosingTotal,
+    required this.newClosingTotal,
+    required this.changedUsers,
+  });
+
+  factory ApprovalWeekPreview.fromJson(Map<String, dynamic> json) => ApprovalWeekPreview(
+        weekLabel: json['week_label'] as String? ?? '',
+        approved: (json['approved'] as num?)?.toInt() ?? 0,
+        notApproved: (json['not_approved'] as num?)?.toInt() ?? 0,
+        oldClosingTotal: toDoubleOrNull(json['old_closing_total']) ?? 0,
+        newClosingTotal: toDoubleOrNull(json['new_closing_total']) ?? 0,
+        changedUsers: (json['changed'] as List<dynamic>? ?? []).length,
+      );
 }

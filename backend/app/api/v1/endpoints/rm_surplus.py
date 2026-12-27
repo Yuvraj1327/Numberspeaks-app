@@ -5,6 +5,10 @@ RM Report endpoints: master SURPLUS, running Surplus Ledger, Default Bonus, Tran
     POST /rm-surplus/master/preview                read the master SURPLUS PDF, save nothing
     POST /rm-surplus/master                        confirm the (one-time) import
     PUT  /rm-surplus/master/users/{user_id}        the admin's explicit initial surplus for one user
+    GET  /rm-surplus/default-bonus                 the Global Default Bonus
+    PUT  /rm-surplus/default-bonus                 change it (new report weeks only; audited)
+    GET  /rm-surplus/approval-rule[/preview]       from which week approval decides the surplus; old vs new
+    PUT  /rm-surplus/approval-rule                 set or switch off (audited, re-derives the ledger)
     PUT  /rm-surplus/master/start                  first week the ledger covers
     POST /rm-surplus/resync                        re-derive this admin's ledger (idempotent; e.g. after a migration)
 
@@ -28,7 +32,12 @@ from app.api.deps import CurrentUser, get_current_user, get_db, get_report_or_40
 from app.api.v1.endpoints.carry_forward import _read_pdf_upload
 from app.schemas.rm_surplus import (
     ResyncOut,
+    ApprovalRule,
+    ApprovalRulePreview,
+    ApprovalRuleUpdate,
     DefaultBonusUpdate,
+    GlobalDefaultBonus,
+    GlobalDefaultBonusUpdate,
     LedgerRow,
     LedgerSummary,
     MasterEntryOut,
@@ -113,6 +122,52 @@ def set_master_start(
     db: Client = Depends(get_db),
 ) -> MasterImportInfo:
     return rm_surplus_service.set_master_start(db, current_user.id, body.starts_on)
+
+
+@router.get("/rm-surplus/default-bonus", response_model=GlobalDefaultBonus, summary="The Global Default Bonus")
+def get_global_default(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> GlobalDefaultBonus:
+    return GlobalDefaultBonus(default_bonus=float(rm_surplus_service.global_default(db, current_user.id)))
+
+
+@router.put("/rm-surplus/default-bonus", response_model=GlobalDefaultBonus,
+            summary="Change the Global Default Bonus (never changes existing weeks or individual overrides)")
+def set_global_default(
+    body: GlobalDefaultBonusUpdate,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> GlobalDefaultBonus:
+    value = rm_surplus_service.set_global_default(db, current_user.id, body.default_bonus, body.reason)
+    return GlobalDefaultBonus(default_bonus=float(value))
+
+
+@router.get("/rm-surplus/approval-rule", response_model=ApprovalRule, summary="The Bonus Approval rule")
+def get_approval_rule(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ApprovalRule:
+    return ApprovalRule(starts_on=rm_surplus_service.approval_starts_on(db, current_user.id))
+
+
+@router.get("/rm-surplus/approval-rule/preview", response_model=ApprovalRulePreview,
+            summary="Old versus new surplus if the rule started on this date (writes nothing)")
+def preview_approval_rule(
+    starts_on: Optional[str] = None,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ApprovalRulePreview:
+    return rm_surplus_service.approval_rule_preview(db, current_user.id, starts_on)
+
+
+@router.put("/rm-surplus/approval-rule", response_model=ApprovalRule, summary="Set or switch off the Bonus Approval rule")
+def set_approval_rule(
+    body: ApprovalRuleUpdate,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
+) -> ApprovalRule:
+    return ApprovalRule(starts_on=rm_surplus_service.set_approval_rule(db, current_user.id, body.starts_on))
 
 
 @router.get("/reports/{report_id}/rm-surplus", response_model=LedgerSummary, summary="The running surplus ledger of ONE week")

@@ -161,6 +161,55 @@ class DefaultBonusUpdate(BaseModel):
     reason: Optional[str] = Field(None, max_length=500)
 
 
+class GlobalDefaultBonus(BaseModel):
+    default_bonus: float = Field(description="Used for report weeks calculated from now on.")
+    minimum: float = 100
+
+
+class GlobalDefaultBonusUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    default_bonus: float = Field(ge=100, le=10_000_000, allow_inf_nan=False,
+                                 description="The Global Default Bonus (minimum Rs 100).")
+    reason: Optional[str] = Field(None, max_length=500)
+
+
+class ApprovalRule(BaseModel):
+    starts_on: Optional[str] = Field(None, description="Weeks from this date need approval; null = rule off.")
+
+
+class ApprovalRuleUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    starts_on: Optional[str] = Field(..., description="YYYY-MM-DD, or null to switch the rule off.")
+
+
+class ApprovalUserChange(BaseModel):
+    username: str
+    old_closing: Optional[float] = None
+    new_closing: Optional[float] = None
+
+
+class ApprovalWeekPreview(BaseModel):
+    report_id: str
+    week_label: str
+    under_rule: bool
+    users: int
+    approved: int
+    not_approved: int
+    old_addition_total: float
+    new_addition_total: float
+    old_closing_total: float
+    new_closing_total: float
+    changed: List[ApprovalUserChange] = Field(default_factory=list)
+
+
+class ApprovalRulePreview(BaseModel):
+    current_starts_on: Optional[str] = None
+    starts_on: Optional[str] = None
+    weeks: List[ApprovalWeekPreview] = Field(default_factory=list)
+
+
 class LedgerSummary(BaseModel):
     report_id: str
     period_start: Optional[str] = None
@@ -198,6 +247,16 @@ class TransferableLine(BaseModel):
     default_bonus: float
 
 
+class TransferablePreviewLine(TransferableLine):
+    actual_transferred: Optional[float] = Field(None, description="Recorded transfer of this week; null = none.")
+
+
+class HiddenApprovable(TransferableLine):
+    """A Customer Report Exempt (not Bonus Exempt) user: hidden from the table, still eligible for the bonus."""
+
+    approved: bool = False
+
+
 class TransferablePreview(BaseModel):
     """What the PDF would contain right now. Nothing is generated or saved, and nothing is marked transferred."""
 
@@ -205,7 +264,8 @@ class TransferablePreview(BaseModel):
     week_label: Optional[str] = None
     period_start: Optional[str] = None
     period_end: Optional[str] = None
-    lines: List[TransferableLine]
+    lines: List[TransferablePreviewLine]
+    hidden_users: List[HiddenApprovable] = Field(default_factory=list)
     user_count: int
     total_amount: float
     skipped_unticked_count: int = Field(0, description="Ticked users no longer in the report (not included).")

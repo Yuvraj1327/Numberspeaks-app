@@ -57,6 +57,10 @@ UNIQUES: Dict[str, List[Any]] = {
     ],
     "rm_weekly_surplus": [(("owner_id", "report_id", "user_id"), None)],
     "rm_transferable_exports": [(("owner_id", "report_id", "export_number"), None)],
+    "rm_week_defaults": [(("owner_id", "report_id"), None)],
+    "rm_exemptions": [(("owner_id", "user_id"), None)],
+    "customer_reports": [(("owner_id", "report_id", "user_id"), None)],
+    "customer_report_sends": [(("owner_id", "report_id", "user_id"), lambda r: r.get("status") == "sending")],
     # mirrors cf_import_one_version, cf_import_one_active (partial) and cf_entry_one_per_import
     "carry_forward_imports": [(("report_id", "version"), None), (("report_id",), lambda r: r.get("status") == "active")],
     "carry_forward_entries": [(("import_id", "user_id"), None)],
@@ -90,6 +94,9 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
                                   "source": "pdf", "status": "matched"},
     "rm_weekly_surplus": {"default_bonus": 100, "default_bonus_edited": False, "flags": [], "status": "ok"},
     "rm_audit_log": {"details": {}},
+    "customer_reports": {"note": ""},
+    "customer_report_sends": {"report_id": None, "user_id": None, "batch_id": None, "content": None, "error_message": None,
+                              "provider_message_id": None, "provider_status": None, "is_test": False, "confirmed_at": None},
     "rm_transferable_exports": {"regenerated_count": 0},
 }
 
