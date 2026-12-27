@@ -52,6 +52,15 @@ def test_the_formula(default, actual, approved, addition):
     assert (f.opening, f.addition, f.closing, f.actual_bonus) == (549, addition, 549 + addition, actual)
 
 
+@pytest.mark.parametrize("opening,default,actual,approved,addition,closing_", [
+    (4118, 100, 0, True, 100, 4218), (1923, 100, 60, True, 40, 1963), (1923, 100, 150, True, 0, 1923),
+    (1923, 100, 0, False, 0, 1923), (1923, 300, 100, True, 200, 2123), (1923, 300, 100, False, 0, 1923),
+])
+def test_the_client_examples(opening, default, actual, approved, addition, closing_):
+    f = calc.compute_week(opening, default, actual, approved)
+    assert (f.opening, f.addition, f.closing) == (opening, addition, closing_)
+
+
 def test_ticked_adds_the_shortfall_unticked_keeps_the_opening_and_the_balance_carries_forward(a, fake_db):
     master_import(a, [("UA", 549), ("UB", 549), ("UC", 0)])
     rule(a)
@@ -237,6 +246,26 @@ def test_the_tab_shows_a_recorded_transfer_without_changing_it(a, fake_db):
     row["actual_transferred"] = 25
     sent = {l["username"]: l["actual_transferred"] for l in preview(a, rid)["lines"]}
     assert sent == {"UA": 25, "UB": None}
+
+
+def test_a_recorded_payment_belongs_to_its_own_user_and_week_only(a, fake_db):
+    master_import(a, [(n, 0) for n in NAMES])
+    rule(a)
+    r1, r2 = week(a, 0), week(a, 1)
+    tick(a, r1, "UA", "UB")
+    tick(a, r2, "UA")
+    r = a.patch(f"/reports/{r1}/lr-ledger/{uid(a, r1, 'UA')}", json={"actual_transferred": 100})
+    assert r.status_code == 200, r.text
+    before = snap(fake_db, ("lr_bonus_ledger", "lr_bonus_history"))
+
+    def paid(rid):
+        table = a.get(f"/reports/{rid}/user-table").json()
+        return {row["username"]: row["transferred_bonus"] for row in table["rows"]}
+
+    assert paid(r1) == {"UA": 100, "UB": None, "UC": None}
+    assert paid(r2) == {"UA": None, "UB": None, "UC": None}
+    assert preview(a, r2)["total_amount"] == 100
+    assert snap(fake_db, ("lr_bonus_ledger", "lr_bonus_history")) == before  # reading records no payment
 
 
 def test_approval_never_changes_a_bonus_figure(a):

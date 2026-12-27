@@ -768,10 +768,35 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
     );
   }
 
+  /// The bonus figure of one user for this week. A payment recorded for this user in this week is shown as
+  /// "Transferred". Otherwise, in weeks on or after the Bonus Approval start week, it is what is available to
+  /// transfer: the Default Bonus when approved, else 0. Earlier weeks show only what was recorded.
+  /// Display only: nothing here records or changes a payment.
+  ({String caption, String? amount}) _bonusFigure(UserTableView view, UserTableRow r) {
+    final paid = r.transferredBonus;
+    if (!_data!.approvalRuleApplies || (paid ?? 0) > 0) {
+      return (caption: 'Transferred', amount: paid == null ? null : Formatters.points(paid));
+    }
+    final due = r.defaultBonus == null ? null : (view.selected.contains(r.userId) ? r.defaultBonus! : 0.0);
+    return (caption: 'Transferable', amount: due == null ? null : Formatters.rupees(due));
+  }
+
+  Widget _bonusValue(UserTableRow r, ({String caption, String? amount}) figure) {
+    if (figure.amount == null) {
+      return Tooltip(
+        message: figure.caption == 'Transferred' ? 'Not recorded' : 'No Default Bonus yet',
+        child: const Text('—', style: TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
+      );
+    }
+    return Text(figure.amount!,
+        key: Key('bonus-figure-${r.userId}'), style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.blue));
+  }
+
   Widget _userCard(UserTableView view, UserTableRow r) {
     final isSelected = view.selected.contains(r.userId);
     final open = _expanded.contains(r.userId);
     final surplus = SurplusDisplay.from(amount: r.surplusBonus, status: r.surplusStatus, money: Formatters.rupees);
+    final bonus = _bonusFigure(view, r);
     const muted = TextStyle(color: AppTheme.textMuted, fontWeight: FontWeight.w600);
 
     Widget stat(String caption, Widget value) => Expanded(
@@ -855,13 +880,7 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
                       ),
                     ),
                     stat('Weekly P/L', r.weeklyPl == null ? const Text('—', style: muted) : Figure.signed(r.weeklyPl)),
-                    stat(
-                      'Transferred',
-                      r.transferredBonus == null
-                          ? const Tooltip(message: 'Not recorded', child: Text('—', style: muted))
-                          : Text(Formatters.points(r.transferredBonus!),
-                              style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.blue)),
-                    ),
+                    stat(bonus.caption, _bonusValue(r, bonus)),
                   ]),
                 ),
                 if (open) _cardDetails(r),
@@ -1067,7 +1086,7 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
 
   Widget _headerCell(UserTableData data, UserTableView view, String key) {
     final info = data.column(key);
-    final label = info?.label ?? key;
+    final label = key == 'transferred_bonus' && data.approvalRuleApplies ? 'Bonus Transfer' : info?.label ?? key;
     final numeric = _numeric.contains(key);
     if (key == 'checkbox') {
       return Center(
@@ -1129,6 +1148,7 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
   Widget _dataRow(
       UserTableView view, UserTableRow r, int index, List<double> widths) {
     final isSelected = view.selected.contains(r.userId);
+    final bonus = _bonusFigure(view, r);
     const muted = TextStyle(color: AppTheme.textMuted);
     final surplus = SurplusDisplay.from(
         amount: r.surplusBonus,
@@ -1267,12 +1287,15 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
           ),
           cell(
             7,
-            r.transferredBonus == null
-                ? const Tooltip(
-                    message: 'Not recorded', child: Text('—', style: muted))
-                : Text(Formatters.points(r.transferredBonus!),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, color: AppTheme.blue)),
+            !_data!.approvalRuleApplies
+                ? _bonusValue(r, bonus)
+                : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    _bonusValue(r, bonus),
+                    Text(bonus.caption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                  ]),
             right: true,
           ),
         ]),
