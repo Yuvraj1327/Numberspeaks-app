@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
+import 'info_tip.dart';
 
 /// One column of a [GridTable]: its header text and its base width.
 class GridColumn {
@@ -10,7 +11,10 @@ class GridColumn {
   /// Right-aligns the header and the cells (for amounts).
   final bool numeric;
 
-  const GridColumn(this.label, this.width, {this.numeric = false});
+  /// Explanation shown behind an information icon beside the header.
+  final String? info;
+
+  const GridColumn(this.label, this.width, {this.numeric = false, this.info});
 }
 
 /// A real table for the review and results screens: a sticky header row and
@@ -128,18 +132,23 @@ class _HeaderRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Align(
                   alignment: columns[i].numeric ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Text(
-                    columns[i].label.toUpperCase(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: columns[i].numeric ? TextAlign.right : TextAlign.left,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                      color: AppTheme.textMuted,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                      child: Text(
+                        columns[i].label.toUpperCase(),
+                        maxLines: columns[i].info == null ? 2 : 3,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: columns[i].numeric ? TextAlign.right : TextAlign.left,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.4,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (columns[i].info != null) InfoTip(columns[i].info!),
+                  ]),
                 ),
               ),
             ),

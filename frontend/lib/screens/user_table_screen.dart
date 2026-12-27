@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +17,7 @@ import '../widgets/loading_view.dart';
 import '../widgets/rm_surplus_widgets.dart';
 import '../widgets/transferable_bonus_tab.dart';
 import '../widgets/customer_reports_tab.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/ui_kit.dart';
 
 /// The users of ONE weekly report, laid out as in RM REPORT.pdf: Username, Client Activity, Surplus Bonus,
@@ -283,17 +286,34 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
   /// screens (every phone, small tablets) get one card per user instead, so nothing is ever cut off.
   static const _tableMinWidth = 1000.0;
 
+  /// Three equal tabs, each always whole: on a phone the long title takes two lines, and a word that is still
+  /// too wide (very large text) is scaled down instead of being cut off.
+  TabBar _tabBar(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final narrow = MediaQuery.sizeOf(context).width < 480 * scaler.scale(1);
+    final height = narrow ? math.max(46.0, scaler.scale(14) * 2.5 + 12) : null;
+    Tab tab(String key, String label) => Tab(
+        key: Key(key),
+        height: height,
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, textAlign: TextAlign.center)));
+    return TabBar(
+      controller: _tabs,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      tabs: [
+        tab('tab-users', 'Users'),
+        tab('tab-transferable', narrow ? 'Transferable\nBonus' : 'Transferable Bonus'),
+        tab('tab-reports', 'Reports'),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
       appBar: AppBar(
         title: const Text('User Table'),
-        bottom: TabBar(controller: _tabs, tabs: const [
-          Tab(key: Key('tab-users'), text: 'Users'),
-          Tab(key: Key('tab-transferable'), text: 'Transferable Bonus'),
-          Tab(key: Key('tab-reports'), text: 'Reports'),
-        ]),
+        bottom: _tabBar(context),
         actions: [
           IconButton(
             key: const Key('rm-master-appbar'),
@@ -857,13 +877,18 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
   /// shown blank, with the reason, so every column of the report is visible and none is guessed.
   Widget _cardDetails(UserTableRow r) {
     final d = _data!;
-    Widget line(String key, String label, Widget value) {
+    Widget line(String key, String label, Widget value, {String? explanation}) {
       final info = d.column(key);
       final undefined = info != null && !info.available;
       return Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Row(children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted))),
+          Expanded(
+            child: Row(children: [
+              Flexible(child: Text(label, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted))),
+              if (explanation != null) InfoTip(explanation),
+            ]),
+          ),
           if (undefined)
             Tooltip(
               message: info.source ?? 'Not defined in the app yet',
@@ -893,7 +918,8 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
             'default_bonus',
             r.defaultBonus == null ? 'Default Bonus' : 'Default Bonus · ${defaultBonusSource(r.defaultBonusEdited)}',
             money('default', r.defaultBonus)),
-        line('opening', 'Opening Surplus', money('opening', r.openingSurplus)),
+        line('opening', rmSurplusOpeningLabel, money('opening', r.openingSurplus),
+            explanation: rmSurplusOpeningInfo),
         line('addition', 'Surplus Addition', money('addition', r.surplusAddition)),
         line('closing', 'Closing Surplus', money('closing', r.closingSurplus)),
         if (r.hasSnapshot)
@@ -1266,7 +1292,8 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
       spacing: AppSpacing.md,
       runSpacing: AppSpacing.xs,
       children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
+        // A Wrap, so on a narrow phone with large text the dropdown drops below its label.
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('Rows per page  ',
               style: TextStyle(fontSize: 13, color: AppTheme.textMuted)),
           DropdownButton<int>(
@@ -1287,7 +1314,7 @@ class _UserTableScreenState extends State<UserTableScreen> with SingleTickerProv
             },
           ),
         ]),
-        Row(mainAxisSize: MainAxisSize.min, children: [
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           Text('$from–$to of $total',
               key: const Key('page-range'),
               style: const TextStyle(fontSize: 13)),

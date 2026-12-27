@@ -10,6 +10,7 @@ import '../repositories/report_repository.dart';
 import '../routing/app_router.dart';
 import '../routing/app_routes.dart';
 import 'report_review_screen.dart' show EditRowSheet;
+import '../widgets/info_tip.dart';
 import '../widgets/bonus_sheet_panel.dart';
 import '../widgets/carry_forward_widgets.dart';
 import '../widgets/figures.dart';
@@ -557,7 +558,8 @@ class _BreakdownCard extends StatelessWidget {
               note: r.profitLoss < 0 ? 'A loss earns a bonus' : (r.profitLoss > 0 ? 'A win is deducted' : null),
             ),
           _BreakdownRow(
-            label: 'Previous carried balance',
+            label: winLossPreviousBalanceLabel,
+            info: winLossPreviousBalanceInfo,
             value: Formatters.signed(r.previousBalance ?? 0),
             color: signColor(r.previousBalance),
           ),
@@ -624,6 +626,9 @@ class _BreakdownRow extends StatelessWidget {
   /// Soft background behind the row (e.g. the final balance).
   final Color? tint;
 
+  /// Explanation behind an information icon beside the label.
+  final String? info;
+
   const _BreakdownRow({
     required this.label,
     required this.value,
@@ -632,6 +637,7 @@ class _BreakdownRow extends StatelessWidget {
     this.note,
     this.isLast = false,
     this.tint,
+    this.info,
   });
 
   @override
@@ -653,14 +659,20 @@ class _BreakdownRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: bold ? FontWeight.w600 : FontWeight.w500,
-                    color: AppTheme.textStrong,
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(
+                    child: Text(
+                      label,
+                      textWidthBasis: TextWidthBasis.longestLine,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: bold ? FontWeight.w600 : FontWeight.w500,
+                        color: AppTheme.textStrong,
+                      ),
+                    ),
                   ),
-                ),
+                  if (info != null) InfoTip(info!),
+                ]),
                 if (note != null)
                   Text(note!, style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
               ],

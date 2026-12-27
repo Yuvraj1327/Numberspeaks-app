@@ -19,6 +19,7 @@ import '../widgets/carry_forward_widgets.dart';
 import '../widgets/empty_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/grid_table.dart';
+import '../widgets/info_tip.dart';
 import '../widgets/loading_view.dart';
 import '../widgets/screen_header.dart';
 import '../widgets/status_pill.dart';
@@ -442,7 +443,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
     GridColumn('Bonus basis', 110, numeric: true),
     GridColumn('Personal bonus / adjustment', 130, numeric: true),
     GridColumn('Referral bonus / adjustment', 130, numeric: true),
-    GridColumn('Previous balance', 120, numeric: true),
+    GridColumn(winLossPreviousBalanceLabel, 240, numeric: true, info: winLossPreviousBalanceInfo),
     GridColumn('Final payable', 140, numeric: true),
     GridColumn('Client ID', 100),
     GridColumn('Own L.B', 100, numeric: true),
@@ -1282,7 +1283,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
     // Column order: 0 name, 1 week, 2 previous total, 3 current total, 4 this week's
     // win/loss, 5 bonus basis, 6 personal, 7 referral, 8 previous balance,
     // 9 final payable, 10 number, 11 WhatsApp, 12 edit.
-    Widget tile(String label, double? value, Widget figure, {IconData? icon}) {
+    Widget tile(String label, double? value, Widget figure, {IconData? icon, String? info}) {
       final tint = value == null || value == 0
           ? AppTheme.textMuted
           : Figure.signColor(value);
@@ -1307,8 +1308,9 @@ class _ResultsBodyState extends State<_ResultsBody> {
                   Expanded(
                     child: Text(
                       label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      // A label with an explanation is long: it wraps instead of being cut off.
+                      maxLines: info == null ? 1 : null,
+                      overflow: info == null ? TextOverflow.ellipsis : null,
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w400,
@@ -1316,6 +1318,7 @@ class _ResultsBodyState extends State<_ResultsBody> {
                       ),
                     ),
                   ),
+                  if (info != null) InfoTip(info),
                 ],
               ),
               const SizedBox(height: 4),
@@ -1482,11 +1485,15 @@ class _ResultsBodyState extends State<_ResultsBody> {
                         ]),
                         const SizedBox(height: AppSpacing.md),
                         const _SectionLabel('Bonus calculation'),
-                        Row(children: [
-                          tile('Bonus Basis', r.bonusBasis, cells[5]),
-                          const SizedBox(width: AppSpacing.sm),
-                          tile('Previous Balance', r.previousBalance, cells[8]),
-                        ]),
+                        // Stretched, so both tiles stay the same height when the longer label wraps.
+                        IntrinsicHeight(
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            tile('Bonus Basis', r.bonusBasis, cells[5]),
+                            const SizedBox(width: AppSpacing.sm),
+                            tile(winLossPreviousBalanceLabel, r.previousBalance, cells[8],
+                                info: winLossPreviousBalanceInfo),
+                          ]),
+                        ),
                         const SizedBox(height: AppSpacing.sm),
                         // A lone tile takes the full row instead of leaving a gap.
                         Row(children: [

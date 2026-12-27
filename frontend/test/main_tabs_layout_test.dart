@@ -373,7 +373,7 @@ void main() {
     await goTo(tester, 'Results');
 
     const detailLabels = [
-      'Previous Total', 'Current Total', 'Bonus Basis', 'Previous Balance', 'Referral Bonus',
+      'Previous Total', 'Current Total', 'Bonus Basis', 'Win/Loss Previous Balance (Carry Forward)', 'Referral Bonus',
     ];
     // Collapsed: essentials only.
     expect(find.text('949AMAN'), findsWidgets);

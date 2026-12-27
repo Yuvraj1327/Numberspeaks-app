@@ -203,7 +203,7 @@ void main() {
     // The existing figures are all still there, on their own: 300 personal, 300 payable.
     expect(find.text('Personal Bonus'), findsWidgets);
     expect(find.text('Referral Bonus'), findsWidgets);
-    expect(find.text('Previous Balance'), findsWidgets);
+    expect(find.text('Win/Loss Previous Balance (Carry Forward)'), findsWidgets);
     expect(find.textContaining('₹300.00'), findsWidgets);
     expect(find.textContaining('₹500.00'), findsNothing); // 300 + 200 is never shown
     expect(find.textContaining('₹100.00'), findsNothing); // 300 - 200 is never shown

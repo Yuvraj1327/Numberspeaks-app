@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_theme.dart';
 import '../core/formatters.dart';
+import 'info_tip.dart';
 import '../models/rm_surplus.dart';
 import '../models/user_table.dart';
 
@@ -45,25 +46,41 @@ class _SurplusBreakdown extends StatelessWidget {
   Widget build(BuildContext context) {
     String money(double? v) => v == null ? '—' : Formatters.rupees(v);
 
-    Widget line(String key, String label, String value, {bool strong = false, String? hint}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(children: [
-            Expanded(
-              child: Text(label,
-                  style: TextStyle(
-                      fontSize: strong ? 14.5 : 13.5,
-                      fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-                      color: strong ? null : AppTheme.textMuted)),
-            ),
-            if (hint != null) Text('$hint  ', style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted)),
-            Text(value,
-                key: Key(key),
-                style: TextStyle(
-                    fontSize: strong ? 16 : 14.5,
-                    fontWeight: FontWeight.w600,
-                    color: strong ? kSurplusColor : null)),
-          ]),
-        );
+    // With very large text a line does not fit side by side: the hint and amount move under the label.
+    final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.5;
+    // The hint never takes more than this, so a long label still fits beside it (the hint wraps).
+    final hintWidth = MediaQuery.sizeOf(context).width * 0.34;
+    Widget line(String key, String label, String value, {bool strong = false, String? hint, String? info}) {
+      final name = Row(children: [
+        Flexible(
+          child: Text(label,
+              textWidthBasis: TextWidthBasis.longestLine, // keeps the icon beside the words when they wrap
+              style: TextStyle(
+                  fontSize: strong ? 14.5 : 13.5,
+                  fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
+                  color: strong ? null : AppTheme.textMuted)),
+        ),
+        if (info != null) InfoTip(info),
+      ]);
+      final why = hint == null ? null : Text('$hint  ', style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted));
+      final amount = Text(value,
+          key: Key(key),
+          style: TextStyle(
+              fontSize: strong ? 16 : 14.5, fontWeight: FontWeight.w600, color: strong ? kSurplusColor : null));
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: stacked
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                name,
+                Wrap(alignment: WrapAlignment.spaceBetween, children: [why ?? const SizedBox.shrink(), amount]),
+              ])
+            : Row(children: [
+                Expanded(child: name),
+                if (why != null) ConstrainedBox(constraints: BoxConstraints(maxWidth: hintWidth), child: why),
+                amount,
+              ]),
+      );
+    }
 
     final why = LedgerStatus.explain(row.surplusStatus);
     return Padding(
@@ -80,7 +97,8 @@ class _SurplusBreakdown extends StatelessWidget {
             const Text('Running surplus ledger for this week',
                 style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
             const SizedBox(height: AppSpacing.sm),
-            line('bd-opening', 'Opening Surplus', money(row.openingSurplus), hint: 'last week\'s closing'),
+            line('bd-opening', rmSurplusOpeningLabel, money(row.openingSurplus),
+                hint: 'last week\'s closing', info: rmSurplusOpeningInfo),
             line('bd-default', 'Default Bonus', money(row.defaultBonus), hint: defaultBonusSource(row.defaultBonusEdited)),
             line('bd-actual', 'Actual Bonus', money(row.actualBonus), hint: 'this week\'s bonus'),
             const Divider(height: AppSpacing.md),

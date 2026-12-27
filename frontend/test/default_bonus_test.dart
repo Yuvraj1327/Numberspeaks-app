@@ -163,13 +163,14 @@ void main() {
 
   testWidgets('the phone cards name the source of the Default Bonus', (tester) async {
     await openTable(tester, const Size(390, 844));
-    for (final id in ['a', 'b']) {
+    // Checked as each card opens: an earlier card can scroll out of the lazily built list.
+    for (final (id, label) in [('a', 'Default Bonus · Global Default'), ('b', 'Default Bonus · Individual Override')]) {
       await tester.ensureVisible(find.byKey(Key('expand-$id')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key('expand-$id')));
       await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
     }
-    expect(find.text('Default Bonus · Global Default'), findsOneWidget);
-    expect(find.text('Default Bonus · Individual Override'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
